@@ -209,14 +209,14 @@
         <span id="selectionCount" class="selection-count">0 selected</span>
         <button type="button" id="clearSelectionBtn" class="ghost-btn">Clear selection</button>
         <button type="button" id="bulkDownloadBtn" class="ghost-btn" disabled title="Bulk download is not available yet. Open items individually to download.">Download selected (unavailable)</button>
-        <button type="submit" id="bulkDeleteBtn" class="danger" disabled onclick="return confirmBulkDelete()">Delete selected (0)</button>
+        <button type="submit" id="bulkDeleteBtn" class="danger" disabled>Delete selected (0)</button>
         <div class="selection-hint">Bulk download is not available yet. Use each item’s direct view/thumb actions for now.</div>
       </div>
       <div class="grid">
         {% for item in items %}
           {% if item.is_dir %}
             <div class="folder-card" data-folder-card>
-              <input class="selector" type="checkbox" name="folders" value="{{ item.rel_path }}" onchange="syncSelectionState()">
+              <input class="selector" type="checkbox" name="folders" value="{{ item.rel_path }}">
               <a href="{{ item.url }}" class="folder">
                 {% if item.cover_thumb_url %}
                   <img class="folder-preview" src="{{ item.cover_thumb_url }}" alt="{{ item.name }} folder preview" loading="lazy" decoding="async" fetchpriority="low">
@@ -228,7 +228,7 @@
             </div>
           {% else %}
             <div class="image-card" data-image-card>
-              <input class="selector" type="checkbox" name="filenames" value="{{ item.rel_path }}" onchange="syncSelectionState()">
+              <input class="selector" type="checkbox" name="filenames" value="{{ item.rel_path }}">
               {% if item.media_type == "video" %}
                 <video src="{{ item.thumb_url }}" controls preload="metadata" muted playsinline loading="lazy" alt="{{ item.name }}"></video>
               {% else %}
@@ -251,9 +251,9 @@
                   <div class="image-metadata" data-metadata-url="{{ url_for('image_metadata', relpath=item.rel_path) }}" hidden></div>
                 </div>
               </details>
-              <button type="submit" class="delete-btn" formaction="{{ item.delete_url }}" formmethod="POST" onclick="return confirm('Delete ' + {{ item.name | tojson }} + '?')">🗑️</button>
+              <button type="submit" class="delete-btn" formaction="{{ item.delete_url }}" formmethod="POST" data-delete-name="{{ item.name }}">🗑️</button>
               <a href="{{ item.thumb_url }}" target="_blank" class="thumb-preview-btn" title="View thumbnail only">🖼️ Thumb</a>
-              <button type="button" class="tag-btn" onclick="openTagEditor({{ item.rel_path | tojson }}, {{ item.name | tojson }})">🏷️ Tag</button>
+              <button type="button" class="tag-btn" data-tag-path="{{ item.rel_path }}" data-tag-name="{{ item.name }}">🏷️ Tag</button>
             </div>
           {% endif %}
         {% endfor %}
@@ -379,7 +379,19 @@
     document.getElementById('selectAllBtn')?.addEventListener('click', () => setAllSelections(true));
     document.getElementById('deselectAllBtn')?.addEventListener('click', () => setAllSelections(false));
     document.getElementById('clearSelectionBtn')?.addEventListener('click', () => setAllSelections(false));
+    getSelectors().forEach((selector) => selector.addEventListener('change', syncSelectionState));
     syncSelectionState();
+
+    // Intercept submit so deletes confirm under the nonce-only CSP; inline onclick is dead (issue #701).
+    const bulkDeleteForm = document.getElementById('bulkDeleteForm');
+    bulkDeleteForm?.addEventListener('submit', (event) => {
+      const submitter = event.submitter;
+      if (submitter?.id === 'bulkDeleteBtn') {
+        if (!confirmBulkDelete()) event.preventDefault();
+      } else if (submitter?.dataset.deleteName !== undefined) {
+        if (!confirm(`Delete ${submitter.dataset.deleteName}?`)) event.preventDefault();
+      }
+    });
     function openTagEditor(relPath, imageName) {
       const tag = prompt('Enter a tag for "' + imageName + '":', '');
       if (tag && tag.trim()) {
@@ -396,6 +408,9 @@
         }).catch(err => alert('Error: ' + err.message));
       }
     }
+    document.querySelectorAll('.tag-btn').forEach((btn) => {
+      btn.addEventListener('click', () => openTagEditor(btn.dataset.tagPath, btn.dataset.tagName));
+    });
   </script>
   <script src="/assets/image-metadata.js" defer></script>
 </body>

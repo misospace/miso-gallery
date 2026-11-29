@@ -17,6 +17,7 @@ from conftest import build_client
 
 _NONCE_ATTR_RE = re.compile(r'nonce="([^"]*)"')
 _CSP_NONCE_RE = re.compile(r"'nonce-([^']+)'")
+_INLINE_HANDLER_RE = re.compile(r"\son(?:click|change)=")
 
 MINIMAL_JPEG = (
     b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
@@ -84,3 +85,25 @@ def test_nonce_is_per_request(monkeypatch, tmp_path):
     second_nonce = _CSP_NONCE_RE.search(second.headers["Content-Security-Policy"]).group(1)
     assert first_nonce != second_nonce, "nonce should be regenerated per request"
     _assert_nonce_matches_csp(second, "/ (second request)")
+
+
+def test_index_has_no_inline_event_handlers(monkeypatch, tmp_path):
+    # Issue #701: inline onclick/onchange were silently dead under nonce-only CSP.
+    client = _build_client(monkeypatch, tmp_path)
+    for path in ("/", "/cats"):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        offenders = _INLINE_HANDLER_RE.findall(html)
+        assert not offenders, f"inline event handler attributes found in {path} markup: {offenders}"
+
+
+def test_index_delete_and_tag_markup_carries_data_attributes(monkeypatch, tmp_path):
+    # Issue #701 contract: delegated handlers bind via these data-* attributes.
+    client = _build_client(monkeypatch, tmp_path)
+    resp = client.get("/cats")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'data-delete-name="cat.jpg"' in html
+    assert 'data-tag-path="cats/cat.jpg"' in html
+    assert 'data-tag-name="cat.jpg"' in html
