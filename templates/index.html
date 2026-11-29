@@ -382,15 +382,12 @@
     getSelectors().forEach((selector) => selector.addEventListener('change', syncSelectionState));
     syncSelectionState();
 
-    // Intercept submit so deletes confirm under the nonce-only CSP; inline onclick is dead (issue #701).
+    // CSP blocks inline on* handlers; gate every submit here, including implicit submits with no submitter.
     const bulkDeleteForm = document.getElementById('bulkDeleteForm');
     bulkDeleteForm?.addEventListener('submit', (event) => {
-      const submitter = event.submitter;
-      if (submitter?.id === 'bulkDeleteBtn') {
-        if (!confirmBulkDelete()) event.preventDefault();
-      } else if (submitter?.dataset.deleteName !== undefined) {
-        if (!confirm(`Delete ${submitter.dataset.deleteName}?`)) event.preventDefault();
-      }
+      const deleteName = event.submitter?.dataset.deleteName;
+      const ok = deleteName !== undefined ? confirm(`Delete ${deleteName}?`) : confirmBulkDelete();
+      if (!ok) event.preventDefault();
     });
     function openTagEditor(relPath, imageName) {
       const tag = prompt('Enter a tag for "' + imageName + '":', '');

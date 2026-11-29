@@ -17,7 +17,7 @@ from conftest import build_client
 
 _NONCE_ATTR_RE = re.compile(r'nonce="([^"]*)"')
 _CSP_NONCE_RE = re.compile(r"'nonce-([^']+)'")
-_INLINE_HANDLER_RE = re.compile(r"\son(?:click|change)=")
+_INLINE_HANDLER_RE = re.compile(r"\son[a-zA-Z]+=")
 
 MINIMAL_JPEG = (
     b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
@@ -88,7 +88,7 @@ def test_nonce_is_per_request(monkeypatch, tmp_path):
 
 
 def test_index_has_no_inline_event_handlers(monkeypatch, tmp_path):
-    # Issue #701: inline onclick/onchange were silently dead under nonce-only CSP.
+    # Inline on* attributes are silently dead under the nonce-only CSP.
     client = _build_client(monkeypatch, tmp_path)
     for path in ("/", "/cats"):
         resp = client.get(path)
@@ -99,7 +99,7 @@ def test_index_has_no_inline_event_handlers(monkeypatch, tmp_path):
 
 
 def test_index_delete_and_tag_markup_carries_data_attributes(monkeypatch, tmp_path):
-    # Issue #701 contract: delegated handlers bind via these data-* attributes.
+    # Delegated handlers bind via these data-* attributes.
     client = _build_client(monkeypatch, tmp_path)
     resp = client.get("/cats")
     assert resp.status_code == 200
