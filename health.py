@@ -147,39 +147,37 @@ def get_storage_health() -> dict[str, Any]:
     return health
 
 
+def _storage_probe_response(health: dict[str, Any], kind: str | None = None) -> tuple[Any, int]:
+    """JSON response for a collected storage health payload.
+
+    Without *kind* the payload is returned as collected; with *kind* only that
+    probe kind's checks are projected out of it, so the read and write
+    endpoints report exactly the checks they ran. The status code mirrors the
+    payload status: 200 while healthy, 503 otherwise.
+    """
+    checks = health["checks"]
+    if kind is not None:
+        checks = {target: checks[target][kind] for target in STORAGE_PROBE_TARGETS}
+    status_code = 200 if health["status"] == "healthy" else 503
+    return (
+        jsonify({"status": health["status"], "timestamp": health["timestamp"], "checks": checks}),
+        status_code,
+    )
+
+
 def storage_health() -> tuple[Any, int]:
     """Return storage health status."""
-    health = get_storage_health()
-    status_code = 200 if health["status"] == "healthy" else 503
-    return jsonify(health), status_code
+    return _storage_probe_response(get_storage_health())
 
 
 def storage_health_read() -> tuple[Any, int]:
     """Return read-only storage health status."""
-    health = get_storage_read_health()
-    status_code = 200 if health["status"] == "healthy" else 503
-    return jsonify({
-        "status": health["status"],
-        "timestamp": health["timestamp"],
-        "checks": {
-            "data_folder": health["checks"]["data_folder"]["read"],
-            "thumbnail_cache": health["checks"]["thumbnail_cache"]["read"],
-        },
-    }), status_code
+    return _storage_probe_response(get_storage_read_health(), "read")
 
 
 def storage_health_write() -> tuple[Any, int]:
     """Return write-capable storage health status."""
-    health = get_storage_write_health()
-    status_code = 200 if health["status"] == "healthy" else 503
-    return jsonify({
-        "status": health["status"],
-        "timestamp": health["timestamp"],
-        "checks": {
-            "data_folder": health["checks"]["data_folder"]["write"],
-            "thumbnail_cache": health["checks"]["thumbnail_cache"]["write"],
-        },
-    }), status_code
+    return _storage_probe_response(get_storage_write_health(), "write")
 
 
 def health() -> tuple[Any, int]:
