@@ -486,13 +486,18 @@ def index(subpath: str = ""):
         # and use the same hidden-segment exclusion as iter_gallery_items() so
         # dotfiles / dot-folders (e.g. `.git/HEAD`, `.DS_Store`) cannot surface
         # in the gallery UI. See issue #444.
-        if item.is_symlink() or is_excluded_gallery_path(item):
+        try:
+            if item.is_symlink() or is_excluded_gallery_path(item):
+                continue
+            is_item_dir = item.is_dir()
+        except OSError:
+            # Vanished or unreadable between iterdir() and these per-entry stat calls (issue #700).
             continue
 
         rel_path = f"{safe_subpath}/{item.name}".lstrip("/") if safe_subpath else item.name
         rel_path = rel_path.replace("\\", "/")
 
-        if item.is_dir():
+        if is_item_dir:
             stats["folders"] += 1
             cover_rel_path = folder_cover_rel_path(rel_path)
             items.append(

@@ -4,6 +4,11 @@ A media file that vanishes between an existence check (iterdir/is_servable_media
 hash phase) and a later stat() call must not 500 the request. Each listed call
 site drops the vanished item (index, dedup, trash listing) or answers 404
 (thumb image/video) instead.
+
+Issue #700 extends the same contract to the is_symlink() precedent in index()
+and run_thumbnail_integrity_check(): patching Path.is_symlink directly keeps
+those tests version-independent (on Python <= 3.13 is_symlink routes through
+Path.stat, on 3.14+ it does not).
 """
 
 from __future__ import annotations
@@ -35,6 +40,17 @@ def _flaky_stat_for(victim: Path, original_stat, exc: type[BaseException]):
     return flaky_stat
 
 
+def _flaky_is_symlink_for(victim: Path, original_is_symlink, exc: type[BaseException]):
+    """Return a Path.is_symlink replacement that raises *exc* whenever *victim* is checked."""
+
+    def flaky_is_symlink(self):
+        if self == victim:
+            raise exc("simulated lstat failure (file deleted mid-request)")
+        return original_is_symlink(self)
+
+    return flaky_is_symlink
+
+
 def test_index_skips_file_vanished_after_iterdir(monkeypatch, tmp_path):
     """Deleting a.png between folder_path.iterdir() and item.stat() must drop the
     item and still render the surviving files instead of 500-ing the page."""
@@ -63,6 +79,26 @@ def test_index_still_renders_sizes_when_files_exist(monkeypatch, tmp_path):
     assert f"{expected_size:.1f} B" in resp.get_data(as_text=True)
 
 
+def test_index_skips_item_when_is_symlink_check_raises(monkeypatch, tmp_path):
+    """Issue #700: the is_symlink() precedent in index() propagates lstat errors.
+    A per-entry is_symlink() failure must drop the item and still render the
+    survivors; patching Path.is_symlink makes the simulation version-independent."""
+    client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none")
+    _save_png(data_dir / "a.png")
+    _save_png(data_dir / "b.png")
+
+    original_is_symlink = Path.is_symlink
+    monkeypatch.setattr(
+        Path, "is_symlink", _flaky_is_symlink_for(data_dir / "a.png", original_is_symlink, OSError)
+    )
+
+    resp = client.get("/")
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    html = resp.get_data(as_text=True)
+    assert "b.png" in html
+    assert "a.png" not in html
+
+
 def test_check_thumbnails_skips_source_vanished_after_walk(monkeypatch, tmp_path):
     """run_thumbnail_integrity_check stats each walked image for the cache
     identity; a vanish between the walk and that stat is skipped instead of
@@ -80,6 +116,27 @@ def test_check_thumbnails_skips_source_vanished_after_walk(monkeypatch, tmp_path
     stats = thumbnails.run_thumbnail_integrity_check()
     assert stats["failed"] == 0
     assert stats["checked"] >= 0
+
+
+def test_check_thumbnails_skips_item_when_is_symlink_check_raises(monkeypatch, tmp_path):
+    """Issue #700: the is_symlink() precedent in run_thumbnail_integrity_check()
+    must drop the failing entry instead of killing the maintenance run; patching
+    Path.is_symlink keeps the simulation version-independent."""
+    import thumbnails
+
+    build_client(monkeypatch, tmp_path, auth_type="none")
+    data_dir = tmp_path / "data"
+    victim = data_dir / "a.png"
+    _save_png(victim)
+    _save_png(data_dir / "b.png")
+
+    original_is_symlink = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", _flaky_is_symlink_for(victim, original_is_symlink, OSError))
+
+    stats = thumbnails.run_thumbnail_integrity_check()
+    assert stats["failed"] == 0
+    # victim skipped at is_symlink(); fixture images + b.png still checked.
+    assert stats["checked"] == 4
 
 
 def test_thumb_image_404_when_source_vanishes_after_existence_check(monkeypatch, tmp_path):
