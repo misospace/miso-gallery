@@ -171,11 +171,15 @@ def run_thumbnail_integrity_check(limit: int | None = None) -> dict[str, int]:
     stats = {"checked": 0, "regenerated": 0, "failed": 0}
 
     for item in app.DATA_FOLDER.rglob("*"):
-        if item.is_symlink():
-            # #445: never generate a thumbnail from a symlink target
-            # (arbitrary file content outside DATA_FOLDER).
-            continue
-        if not item.is_file() or item.suffix.lower() not in app.IMAGE_EXTENSIONS:
+        try:
+            if item.is_symlink():
+                # #445: never generate a thumbnail from a symlink target
+                # (arbitrary file content outside DATA_FOLDER).
+                continue
+            if not item.is_file() or item.suffix.lower() not in app.IMAGE_EXTENSIONS:
+                continue
+        except OSError:
+            # Vanished or unreadable between the walk and these per-entry stat calls (issue #700).
             continue
         # Same exclusion rule as every other gallery walk: the thumbnail cache,
         # ``.trash``, and dot-prefixed paths.
