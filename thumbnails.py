@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import tempfile
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -10,6 +11,21 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 THUMBNAIL_MAX_SIZE = 400
+
+_TEMP_FILE_PREFIX = ".thumb-tmp."
+# Sweep cutoff for SIGKILL-abandoned temp files; in-flight saves keep fresh mtimes and unique names (issue #707).
+_STALE_TEMP_MAX_AGE_SECONDS = 3600
+
+
+def _installed_cache_mode(umask: int) -> int:
+    """Installed cache-entry permissions: 0644 masked by umask, as a direct save produced, never world-writable."""
+    return 0o644 & ~umask
+
+
+# Snapshot once at import with a restrictive temporary mask: read/restore is process-wide and the app never changes the umask at runtime (issue #707 review).
+_UMASK = os.umask(0o077)
+os.umask(_UMASK)
+_INSTALLED_CACHE_MODE = _installed_cache_mode(_UMASK)
 
 AUTO_FOLDER_COVERS_ENABLED = False
 FOLDER_COVER_CACHE_TTL = 3600
@@ -102,7 +118,20 @@ def generate_thumbnail(source_path: Path, output_path: Path) -> None:
     with Image.open(source_path) as img:
         img = img.convert("RGB")
         img.thumbnail((THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE), Image.Resampling.LANCZOS)
-        img.save(output_path, format="JPEG", quality=85, optimize=True)
+        # The dotted prefix keeps the first segment empty, so _cache_entry_identity never matches a temp file (issue #707).
+        fd, tmp_name = tempfile.mkstemp(dir=output_path.parent, prefix=_TEMP_FILE_PREFIX, suffix=".jpg")
+        tmp_path = Path(tmp_name)
+        try:
+            # Set mkstemp's 0600 to the umask-aware mode a direct save would have created (issue #707 review).
+            os.fchmod(fd, _INSTALLED_CACHE_MODE)
+            img.save(tmp_path, format="JPEG", quality=85, optimize=True)
+            os.replace(tmp_path, output_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
+        finally:
+            os.close(fd)
 
 
 def _cache_entry_identity(name: str) -> str:
@@ -158,8 +187,36 @@ def remove_thumbnail_cache_for(rel_path: str) -> None:
     batch_remove_thumbnails([rel_path])
 
 
+def _sweep_stale_temp_files() -> int:
+    """Delete ``.thumb-tmp.*`` files abandoned by a crash, returning the count removed.
+
+    A process SIGKILLed mid-save leaves its temp file behind (issue #707 review).
+    mkstemp names are unique and an active save keeps the mtime fresh, so the age
+    cutoff cannot reach a temp file any process is still writing.
+    """
+    app = _app()
+    cutoff = time.time() - _STALE_TEMP_MAX_AGE_SECONDS
+    removed = 0
+    with contextlib.suppress(OSError):
+        for entry in app.THUMBNAIL_CACHE_DIR.iterdir():
+            if not entry.name.startswith(_TEMP_FILE_PREFIX):
+                continue
+            try:
+                # #445: never unlink through a symlink, same rule as batch_remove_thumbnails.
+                if entry.is_symlink() or entry.stat().st_mtime > cutoff:
+                    continue
+                entry.unlink()
+                removed += 1
+            except OSError:
+                continue
+    return removed
+
+
 def run_thumbnail_integrity_check(limit: int | None = None) -> dict[str, int]:
     """Check thumbnails and regenerate missing/invalid entries on demand.
+
+    A maintenance run also sweeps temp files abandoned by a crashed writer
+    (issue #707 review); the returned stats shape is unchanged.
 
     Args:
         limit: Maximum files to scan. Defaults to GALLERY_SCAN_LIMIT.
@@ -168,6 +225,7 @@ def run_thumbnail_integrity_check(limit: int | None = None) -> dict[str, int]:
     effective_limit = limit if limit is not None else app.GALLERY_SCAN_LIMIT
 
     ensure_thumbnail_cache_dir()
+    _sweep_stale_temp_files()
     stats = {"checked": 0, "regenerated": 0, "failed": 0}
 
     for item in app.DATA_FOLDER.rglob("*"):
