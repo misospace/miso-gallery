@@ -4,7 +4,9 @@ The cleanup matcher uses the leading path-identity digest written by
 ``thumbnails.thumbnail_filename`` (issue #515), so these tests construct cache
 files using the same digest helper to stay aligned with the on-disk shape.
 """
+import os
 import threading
+import time
 
 from PIL import Image
 
@@ -370,3 +372,73 @@ def test_cleanup_never_touches_inflight_temp_files(monkeypatch, tmp_path):
 
     assert not entry.exists(), "the matching cache entry must be deleted"
     assert inflight.exists(), "an in-flight temp file must never be deleted by cleanup"
+
+
+def test_generate_thumbnail_installs_entry_world_readable(tmp_path):
+    """Issue #707 review: mkstemp's 0600 temp is widened so the installed entry
+    keeps the 0644 mode accounts other than the app user could read before."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    final = cache / "entry.jpg"
+    source = tmp_path / "src.png"
+    Image.new("RGB", (64, 64), color="red").save(source)
+
+    thumbnails.generate_thumbnail(source, final)
+
+    assert final.stat().st_mode & 0o777 == 0o644
+
+
+def test_integrity_check_sweeps_abandoned_temp_files(monkeypatch, tmp_path):
+    """Issue #707 review: a maintenance run removes ``.thumb-tmp.*`` files left
+    by a SIGKILLed writer, while fresh temps and real cache entries survive."""
+    import app as app_module
+
+    cache = tmp_path / "thumbs"
+    cache.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setattr(app_module, "THUMBNAIL_CACHE_DIR", cache)
+    monkeypatch.setattr(app_module, "DATA_FOLDER", data)
+    monkeypatch.setattr(thumbnails, "ensure_thumbnail_cache_dir", lambda: None)
+
+    abandoned = cache / ".thumb-tmp.abandoned.jpg"
+    abandoned.write_bytes(b"partial")
+    old = time.time() - 2 * thumbnails._STALE_TEMP_MAX_AGE_SECONDS
+    os.utime(abandoned, (old, old))
+    inflight = cache / ".thumb-tmp.inflight.jpg"
+    inflight.write_bytes(b"partial")
+    entry = _make_cached_file(cache, "cats/cat", "111")
+    entry.write_bytes(b"x")
+
+    thumbnails.run_thumbnail_integrity_check()
+
+    assert not abandoned.exists(), "an abandoned temp file must be swept"
+    assert inflight.exists(), "a temp file inside the age cutoff must survive the sweep"
+    assert entry.exists(), "real cache entries must never be swept"
+
+
+def test_sweep_never_unlinks_through_symlink(monkeypatch, tmp_path):
+    """Issue #707 review: the sweeper follows the #445 rule and leaves a planted
+    ``.thumb-tmp.*`` symlink (and its external target) untouched."""
+    import app as app_module
+
+    cache = tmp_path / "thumbs"
+    cache.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setattr(app_module, "THUMBNAIL_CACHE_DIR", cache)
+    monkeypatch.setattr(app_module, "DATA_FOLDER", data)
+    monkeypatch.setattr(thumbnails, "ensure_thumbnail_cache_dir", lambda: None)
+
+    external = tmp_path / "victim.jpg"
+    external.write_bytes(b"precious")
+    old = time.time() - 2 * thumbnails._STALE_TEMP_MAX_AGE_SECONDS
+    os.utime(external, (old, old))
+    link = cache / ".thumb-tmp.planted.jpg"
+    link.symlink_to(external)
+
+    removed = thumbnails._sweep_stale_temp_files()
+
+    assert removed == 0
+    assert link.is_symlink()
+    assert external.exists(), "the sweep must never unlink through a symlink"
