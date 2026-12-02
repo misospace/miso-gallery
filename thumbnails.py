@@ -12,11 +12,20 @@ from PIL import Image, UnidentifiedImageError
 
 THUMBNAIL_MAX_SIZE = 400
 
-# mkstemp creates 0600; installed entries keep the pre-change 0644 mode readers expect (issue #707).
 _TEMP_FILE_PREFIX = ".thumb-tmp."
-_INSTALLED_CACHE_MODE = 0o644
 # Sweep cutoff for SIGKILL-abandoned temp files; in-flight saves keep fresh mtimes and unique names (issue #707).
 _STALE_TEMP_MAX_AGE_SECONDS = 3600
+
+
+def _installed_cache_mode(umask: int) -> int:
+    """Installed cache-entry permissions: 0644 masked by umask, as a direct save produced, never world-writable."""
+    return 0o644 & ~umask
+
+
+# Snapshot once at import with a restrictive temporary mask: read/restore is process-wide and the app never changes the umask at runtime (issue #707 review).
+_UMASK = os.umask(0o077)
+os.umask(_UMASK)
+_INSTALLED_CACHE_MODE = _installed_cache_mode(_UMASK)
 
 AUTO_FOLDER_COVERS_ENABLED = False
 FOLDER_COVER_CACHE_TTL = 3600
@@ -113,7 +122,7 @@ def generate_thumbnail(source_path: Path, output_path: Path) -> None:
         fd, tmp_name = tempfile.mkstemp(dir=output_path.parent, prefix=_TEMP_FILE_PREFIX, suffix=".jpg")
         tmp_path = Path(tmp_name)
         try:
-            # Widen mkstemp's 0600 to the mode readers had before atomic install (issue #707 review).
+            # Set mkstemp's 0600 to the umask-aware mode a direct save would have created (issue #707 review).
             os.fchmod(fd, _INSTALLED_CACHE_MODE)
             img.save(tmp_path, format="JPEG", quality=85, optimize=True)
             os.replace(tmp_path, output_path)

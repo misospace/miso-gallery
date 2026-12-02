@@ -374,18 +374,30 @@ def test_cleanup_never_touches_inflight_temp_files(monkeypatch, tmp_path):
     assert inflight.exists(), "an in-flight temp file must never be deleted by cleanup"
 
 
-def test_generate_thumbnail_installs_entry_world_readable(tmp_path):
-    """Issue #707 review: mkstemp's 0600 temp is widened so the installed entry
-    keeps the 0644 mode accounts other than the app user could read before."""
+def test_installed_cache_mode_tracks_umask():
+    """Issue #707 review: the installed mode masks 0644 by the deployment umask and is capped at 0644."""
+    assert thumbnails._installed_cache_mode(0o022) == 0o644
+    assert thumbnails._installed_cache_mode(0o077) == 0o600
+    assert thumbnails._installed_cache_mode(0o007) == 0o640
+    assert thumbnails._installed_cache_mode(0o000) == 0o644
+
+
+def test_generate_thumbnail_installs_entry_with_direct_save_permissions(tmp_path):
+    """Issue #707 review: the installed entry carries 0644 masked by the process umask,
+    the mode the pre-change direct ``open(path, "wb")`` save produced."""
     cache = tmp_path / "cache"
     cache.mkdir()
     final = cache / "entry.jpg"
     source = tmp_path / "src.png"
     Image.new("RGB", (64, 64), color="red").save(source)
 
+    saved_umask = os.umask(0o022)
+    os.umask(saved_umask)
+    assert thumbnails._installed_cache_mode(saved_umask) == thumbnails._INSTALLED_CACHE_MODE
+
     thumbnails.generate_thumbnail(source, final)
 
-    assert final.stat().st_mode & 0o777 == 0o644
+    assert final.stat().st_mode & 0o777 == thumbnails._installed_cache_mode(saved_umask)
 
 
 def test_integrity_check_sweeps_abandoned_temp_files(monkeypatch, tmp_path):
