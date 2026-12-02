@@ -1269,7 +1269,13 @@ def test_view_and_images_rate_limits_are_tuned_per_endpoint(monkeypatch, tmp_pat
     assert denied.status_code == 429
     assert denied.get_json()["max_requests"] == 2
 
-    # The "images" endpoint has no override: its separate key keeps the
-    # decorator default, proving the two endpoints do not share a quota.
-    for _ in range(3):
+    # "images" has no override: its separate key keeps the 120/min default,
+    # so it still serves after /view/ is throttled, proving no shared quota.
+    for _ in range(120):
         assert client.get("/images/sample.png").status_code == 200
+
+    # Issue #706 asks for the 429 path on both routes: images exhausts its
+    # own key at the decorator default, not the "view" override.
+    denied = client.get("/images/sample.png")
+    assert denied.status_code == 429
+    assert denied.get_json()["max_requests"] == 120
