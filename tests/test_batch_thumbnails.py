@@ -4,6 +4,10 @@ The cleanup matcher uses the leading path-identity digest written by
 ``thumbnails.thumbnail_filename`` (issue #515), so these tests construct cache
 files using the same digest helper to stay aligned with the on-disk shape.
 """
+import threading
+
+from PIL import Image
+
 import thumbnails
 from thumbnails import _thumbnail_path_identity
 
@@ -254,3 +258,115 @@ def test_batch_remove_thumbnails_walks_the_cache_dir_exactly_once(monkeypatch, t
     )
     remaining = {p.name for p in cache.iterdir()}
     assert remaining == {survivor.name}, "only the unrequested cache entry may remain"
+
+
+def test_generate_thumbnail_never_exposes_partial_final_file(monkeypatch, tmp_path):
+    """Issue #707: the JPEG is rendered to a temp file and installed with
+    ``os.replace``, so a reader never sees a truncated file under the final name."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    final = cache / "entry.jpg"
+    source = tmp_path / "src.png"
+    Image.new("RGB", (64, 64), color="red").save(source)
+
+    real_save = Image.Image.save
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_save(self, fp, *args, **kwargs):
+        with open(fp, "wb") as fh:
+            fh.write(b"\xff\xd8\xff" + b"\x00" * 100)
+        started.set()
+        assert release.wait(timeout=5)
+        return real_save(self, fp, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "save", slow_save)
+
+    thread = threading.Thread(target=thumbnails.generate_thumbnail, args=(source, final))
+    thread.start()
+    assert started.wait(timeout=5)
+    assert not final.exists(), "final path must not exist while the save is mid-flight"
+    release.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+
+    with Image.open(final) as img:
+        img.verify()
+
+
+def test_generate_thumbnail_failure_leaves_no_final_and_no_temp(monkeypatch, tmp_path):
+    """Issue #707: a failed save unlinks the temp file and never installs the final name."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    final = cache / "entry.jpg"
+    source = tmp_path / "src.png"
+    Image.new("RGB", (64, 64), color="red").save(source)
+
+    def failing_save(self, fp, *args, **kwargs):
+        with open(fp, "wb") as fh:
+            fh.write(b"\xff\xd8\xff")
+        raise OSError("disk failure")
+
+    monkeypatch.setattr(Image.Image, "save", failing_save)
+
+    try:
+        thumbnails.generate_thumbnail(source, final)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("generate_thumbnail must propagate the save failure")
+
+    assert not final.exists()
+    assert list(cache.iterdir()) == [], "no temp file may be left behind"
+
+
+def test_concurrent_generate_thumbnail_single_identity_yields_valid_jpeg(tmp_path):
+    """Issue #707: concurrent writers to one output path leave a single valid JPEG."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    final = cache / "entry.jpg"
+    source = tmp_path / "src.png"
+    Image.effect_noise((256, 256), 100).convert("RGB").save(source)
+
+    worker_count = 8
+    barrier = threading.Barrier(worker_count)
+    errors = []
+
+    def worker():
+        try:
+            barrier.wait(timeout=10)
+            thumbnails.generate_thumbnail(source, final)
+        except BaseException as exc:  # surfaced via the errors list
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(worker_count)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not errors, f"concurrent generation raised: {errors!r}"
+    with Image.open(final) as img:
+        img.verify()
+    assert list(cache.iterdir()) == [final], "no temp leftovers may remain in the cache dir"
+
+
+def test_cleanup_never_touches_inflight_temp_files(monkeypatch, tmp_path):
+    """Issue #707: the ``.thumb-tmp.`` prefix yields an empty first segment, so
+    cache cleanup never deletes an in-flight temp file nor treats it as an entry."""
+    import app as app_module
+
+    cache = tmp_path / "thumbs"
+    cache.mkdir()
+    monkeypatch.setattr(app_module, "THUMBNAIL_CACHE_DIR", cache)
+    monkeypatch.setattr(thumbnails, "ensure_thumbnail_cache_dir", lambda: None)
+
+    inflight = cache / ".thumb-tmp.abc123.jpg"
+    inflight.write_bytes(b"partial")
+    entry = _make_cached_file(cache, "cats/cat", "111")
+    entry.write_bytes(b"x")
+
+    thumbnails.batch_remove_thumbnails(["cats/cat"])
+
+    assert not entry.exists(), "the matching cache entry must be deleted"
+    assert inflight.exists(), "an in-flight temp file must never be deleted by cleanup"

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
+import tempfile
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -102,7 +103,18 @@ def generate_thumbnail(source_path: Path, output_path: Path) -> None:
     with Image.open(source_path) as img:
         img = img.convert("RGB")
         img.thumbnail((THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE), Image.Resampling.LANCZOS)
-        img.save(output_path, format="JPEG", quality=85, optimize=True)
+        # The dotted ".thumb-tmp." prefix keeps the first segment empty, so
+        # _cache_entry_identity never matches an in-flight temp file (issue #707).
+        fd, tmp_name = tempfile.mkstemp(dir=output_path.parent, prefix=".thumb-tmp.", suffix=".jpg")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            img.save(tmp_path, format="JPEG", quality=85, optimize=True)
+            os.replace(tmp_path, output_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
 
 
 def _cache_entry_identity(name: str) -> str:
