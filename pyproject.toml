@@ -17,7 +17,7 @@ dependencies = [
     "gunicorn>=27.0.1,<28",
     "Authlib>=1.9.10,<2",
     "redis>=8.2.0,<9",
-    "cryptography>=50.0.2",
+    "cryptography>=51.0.0",
 ]
 
 [project.optional-dependencies]
