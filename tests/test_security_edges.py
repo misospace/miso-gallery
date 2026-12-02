@@ -6,6 +6,7 @@ Covers:
 - Webhook auth-disabled behavior
 - Symlink/mount boundary path traversal
 - RATE_LIMIT_ROUTE_LIMITS JSON parsing (_load_route_overrides)
+- Rate limiting on the public /view/ and /images/ media routes (issue #706)
 """
 
 from __future__ import annotations
@@ -1223,3 +1224,58 @@ class TestInMemoryRateLimiterBounds:
         # One warning per cleanup interval, not one per denied request.
         assert len(warnings) == 1
         assert "2" in warnings[0].getMessage()
+
+
+# ---------------------------------------------------------------------------
+# 7. /view/ and /images/ rate limiting (issue #706)
+# ---------------------------------------------------------------------------
+
+def test_view_route_rate_limited_by_default(monkeypatch, tmp_path):
+    """Regression (#706): /view/ serves full-size media and must be rate limited.
+
+    Before the fix the route had no rate_limit decorator at all, so one client
+    could download the entire library at full size without ever hitting a 429.
+    """
+    client, _ = build_client(monkeypatch, tmp_path, auth_type="none")
+
+    for _ in range(120):
+        resp = client.get("/view/sample.png")
+        assert resp.status_code == 200
+
+    resp = client.get("/view/sample.png")
+    assert resp.status_code == 429
+    assert resp.get_json()["error"] == "Rate limit exceeded"
+
+
+def test_view_and_images_rate_limits_are_tuned_per_endpoint(monkeypatch, tmp_path):
+    """RATE_LIMIT_ROUTE_LIMITS must override "view" without touching "images".
+
+    Both routes share one view function; the limiter keys on request.endpoint,
+    so an operator can throttle the /view/ alias independently of /images/.
+    """
+    import security
+    from security import RateLimitConfig
+
+    client, _ = build_client(monkeypatch, tmp_path, auth_type="none")
+    monkeypatch.setattr(
+        security,
+        "_route_limit_overrides",
+        {"view": RateLimitConfig(max_requests=2, window=60)},
+    )
+
+    assert client.get("/view/sample.png").status_code == 200
+    assert client.get("/view/sample.png").status_code == 200
+    denied = client.get("/view/sample.png")
+    assert denied.status_code == 429
+    assert denied.get_json()["max_requests"] == 2
+
+    # "images" has no override: its separate key keeps the 120/min default,
+    # so it still serves after /view/ is throttled, proving no shared quota.
+    for _ in range(120):
+        assert client.get("/images/sample.png").status_code == 200
+
+    # Issue #706 asks for the 429 path on both routes: images exhausts its
+    # own key at the decorator default, not the "view" override.
+    denied = client.get("/images/sample.png")
+    assert denied.status_code == 429
+    assert denied.get_json()["max_requests"] == 120

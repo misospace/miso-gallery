@@ -106,7 +106,7 @@ Any conformant OIDC provider works (Authentik, Keycloak, Auth0, Okta, ...): the 
 |----------|----------|---------|-------------|
 | `RATE_LIMIT_REDIS_URL` | No | - | Redis/Dragonfly URL for shared rate-limit state (falls back to in-memory if unset/unreachable) |
 | `RATE_LIMIT_PREFIX` | No | `miso-gallery:ratelimit` | Key prefix for rate-limit entries |
-| `RATE_LIMIT_ROUTE_LIMITS` | No | - | JSON overrides per endpoint, e.g. `{"auth":{"max_requests":5,"window":300}}` |
+| `RATE_LIMIT_ROUTE_LIMITS` | No | - | JSON overrides keyed by Flask endpoint name, e.g. `{"auth":{"max_requests":5,"window":300},"view":{"max_requests":60,"window":60}}`. Media endpoints are separate keys: `thumb`, `view`, and `images` |
 | `INMEMORY_RATE_LIMIT_MAX_KEYS` | No | `10000` | Maximum number of client keys tracked by the in-memory rate-limit fallback (dev only). New keys are denied while the cap is reached |
 | `INMEMORY_RATE_LIMIT_CLEANUP_INTERVAL` | No | `60` | Seconds between sweeps that reclaim expired in-memory rate-limit histories (dev only) |
 
@@ -194,9 +194,22 @@ The gallery root page shows an upload button (behind authentication) that saves 
 Even when authentication is enabled, direct URLs to images remain publicly accessible:
 
 - `/view/folder/image.jpg` - Full resolution
+- `/images/folder/image.jpg` - Full resolution (alias)
 - `/thumb/folder/image.jpg` - Thumbnail
 
 This allows sharing images while protecting the gallery UI.
+
+Each of these routes is rate limited per client IP, at 120 requests per
+60 seconds by default. Full-size downloads count against the `view` or
+`images` quota, and thumbnails count against the `thumb` quota. Tune one
+route without changing the others with `RATE_LIMIT_ROUTE_LIMITS`, for
+example `{"view":{"max_requests":60,"window":60}}` (issue #706).
+
+If the gallery runs behind a reverse proxy, add the proxy address to
+`TRUSTED_PROXIES`. The limiter then tracks each client by the forwarded
+`X-Forwarded-For` header. Without it, all clients behind one proxy or NAT
+share a single budget because they present one source IP. If that shared
+budget is expected, raise the quota with `RATE_LIMIT_ROUTE_LIMITS`.
 
 ## LLM API
 
