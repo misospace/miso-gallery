@@ -205,6 +205,12 @@ Each of these routes is rate limited per client IP, at 120 requests per
 route without changing the others with `RATE_LIMIT_ROUTE_LIMITS`, for
 example `{"view":{"max_requests":60,"window":60}}` (issue #706).
 
+If the gallery runs behind a reverse proxy, add the proxy address to
+`TRUSTED_PROXIES`. The limiter then tracks each client by the forwarded
+`X-Forwarded-For` header. Without it, all clients behind one proxy or NAT
+share a single budget because they present one source IP. If that shared
+budget is expected, raise the quota with `RATE_LIMIT_ROUTE_LIMITS`.
+
 ## LLM API
 
 Miso Gallery includes a JSON API intended for LLM agents and other machine-to-machine clients. The primary purpose is to let an external LLM client inspect and manage gallery state: list/search media, read metadata, tag, delete, bulk-delete, and deduplicate images.
