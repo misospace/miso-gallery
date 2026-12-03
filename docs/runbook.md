@@ -273,7 +273,7 @@ Miso Gallery supports separate read and write API keys. The desired model:
    export LLM_WRITE_API_KEYS=""
    ```
 
-**Note:** The `require_api_key` decorator (used on some endpoints) still accepts browser sessions for backward compatibility. For strict machine-only access, use `require_api_key_with_scope`.
+**Note:** For strict machine-only access, use `require_api_key_with_scope` (the decorator every `/api/llm/*` endpoint already requires).
 
 ---
 
