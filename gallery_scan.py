@@ -313,8 +313,8 @@ def scan_gallery_items(
 ) -> tuple[list[Path], bool]:
     """Centralized bounded gallery scan returning ``(items, scan_truncated)``.
 
-    Replaces duplicated rglob patterns across iter_gallery_items (kind="media"),
-    iter_gallery_items (kind="folders"), folder_cover_rel_path, and recent_view.
+    Single bounded walk behind :func:`iter_gallery_items` (folder covers and
+    duplicate detection) and the LLM enumeration endpoints.
 
     Results are cached per-process with a short TTL (GALLERY_SCAN_CACHE_TTL)
     so repeated scans within the window reuse a snapshot instead of re-walking
