@@ -1198,7 +1198,7 @@ def test_llm_recent_survives_file_vanishing_between_walk_and_sort(monkeypatch, t
     b.write_bytes(b"\x89PNG")
     app._gallery_scan_cache[("media", llm_api.LLM_ENUMERATION_LIMIT, str(data_dir))] = (
         time.time(),
-        [a, b],
+        ([a, b], False),
     )
 
     # The race: a.png has vanished (or is unreadable) by the time the endpoint
@@ -1241,7 +1241,7 @@ def test_llm_images_survives_file_vanishing_between_walk_and_metadata(monkeypatc
     app._gallery_scan_cache.clear()
     app._gallery_scan_cache[("media", llm_api.LLM_ENUMERATION_LIMIT, str(data_dir))] = (
         time.time(),
-        [a, b],
+        ([a, b], False),
     )
 
     resp = client.get("/api/llm/images", headers=auth_header())
@@ -1277,7 +1277,7 @@ def test_llm_folders_survives_relative_to_no_longer_resolving(monkeypatch, tmp_p
     app._gallery_scan_cache.clear()
     app._gallery_scan_cache[("folders", llm_api.LLM_ENUMERATION_LIMIT, str(data_dir))] = (
         time.time(),
-        [stray],
+        ([stray], False),
     )
 
     resp = client.get("/api/llm/folders", headers=auth_header())

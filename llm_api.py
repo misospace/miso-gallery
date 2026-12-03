@@ -160,7 +160,9 @@ def register_llm_routes(app, log_security_event) -> None:
         app_module = _app()
         query = request.args.get("q", "").strip().lower()
         page, per_page = app_module._parse_pagination(request.args)
-        all_media = app_module.iter_gallery_items(kind="media", limit=LLM_ENUMERATION_LIMIT)
+        all_media, scan_truncated = app_module.scan_gallery_items(
+            kind="media", limit=LLM_ENUMERATION_LIMIT
+        )
         filtered: list[Path] = []
         # Guard the post-walk relative_to() calls (issue #480): a path that no longer
         # resolves against DATA_FOLDER is dropped rather than raising ValueError and
@@ -175,7 +177,10 @@ def register_llm_routes(app, log_security_event) -> None:
                 continue
             filtered.append(item)
         paginated, total, pg, pp, has_more = app_module._paginate(filtered, page=page, per_page=per_page)
-        has_more = app_module._apply_scan_limit(has_more, len(all_media))
+        # Only report more results when the walk stopped at the enumeration
+        # bound with media unseen — not when the gallery merely exceeds
+        # GALLERY_SCAN_LIMIT but was fully enumerated (issue #708).
+        has_more = has_more or scan_truncated
         images = _page_images(app_module, paginated)
         return {
             "images": images,
@@ -209,7 +214,7 @@ def register_llm_routes(app, log_security_event) -> None:
     def llm_recent():
         app_module = _app()
         page, per_page = app_module._parse_pagination(request.args)
-        # Guard the post-walk sort key (issue #480): iter_gallery_items swallows
+        # Guard the post-walk sort key (issue #480): the gallery scan swallows
         # OSError during the walk, but the sort's stat() runs afterwards, so a file
         # that vanished (or hit an NFS attr-cache blip) between the walk and the sort
         # raised an uncaught OSError, returning 500 for the whole request. Capture the
@@ -217,7 +222,10 @@ def register_llm_routes(app, log_security_event) -> None:
         # and counted, and the sort uses the captured value so no second stat can race.
         all_media: list[tuple[float, Path]] = []
         skipped = 0
-        for item in app_module.iter_gallery_items(kind="media", limit=LLM_ENUMERATION_LIMIT):
+        scanned_items, scan_truncated = app_module.scan_gallery_items(
+            kind="media", limit=LLM_ENUMERATION_LIMIT
+        )
+        for item in scanned_items:
             try:
                 mtime = item.stat().st_mtime
             except (OSError, ValueError):
@@ -226,7 +234,9 @@ def register_llm_routes(app, log_security_event) -> None:
             all_media.append((mtime, item))
         all_media.sort(key=lambda entry: entry[0], reverse=True)
         paginated, total, pg, pp, has_more = app_module._paginate(all_media, page=page, per_page=per_page)
-        has_more = app_module._apply_scan_limit(has_more, len(all_media))
+        # Reflect only a walk truncated at the enumeration bound, not a gallery
+        # larger than GALLERY_SCAN_LIMIT that was fully enumerated (issue #708).
+        has_more = has_more or scan_truncated
         images = _page_images(app_module, [item for _mtime, item in paginated])
         return {
             "images": images,
@@ -245,12 +255,15 @@ def register_llm_routes(app, log_security_event) -> None:
         app_module = _app()
         page, per_page = app_module._parse_pagination(request.args)
         all_folders = [{"rel_path": "", "name": "", "parent": None}]
+        scanned_folders, scan_truncated = app_module.scan_gallery_items(
+            kind="folders", limit=LLM_ENUMERATION_LIMIT
+        )
         # Guard the post-walk relative_to() calls (issue #480): folder.relative_to and
         # its parent's relative_to raise ValueError if the directory is no longer
         # relative to DATA_FOLDER (e.g. moved or replaced by a symlink mid-walk).
         # Without this guard a single such folder returns 500 for the whole request;
         # skip it and continue with the rest of the page instead.
-        for folder in app_module.iter_gallery_items(kind="folders", limit=LLM_ENUMERATION_LIMIT):
+        for folder in scanned_folders:
             try:
                 rel_path = folder.relative_to(app_module.DATA_FOLDER).as_posix()
                 parent = (
@@ -262,22 +275,20 @@ def register_llm_routes(app, log_security_event) -> None:
                 continue
             all_folders.append({"rel_path": rel_path, "name": folder.name, "parent": parent})
         paginated, total, pg, pp, has_more = app_module._paginate(all_folders, page=page, per_page=per_page)
-        # Exclude the synthetic root entry ({"rel_path": "", ...}) from the
-        # user-visible total/has_more counts — it is a navigation helper, not a
-        # real folder. Without this, ``total`` would include the root while
-        # ``has_more`` already excluded it (``len(all_folders) - 1``), so under
-        # heavy mid-walk churn — e.g. every walked folder unreadable — the
-        # response reported ``total=1`` (just the root) alongside ``has_more``
-        # math that used 0 visible folders, misleading machine clients
-        # (issue #480 review).
         visible_count = len(all_folders) - 1  # -1 for synthetic root entry
+        # ``total`` excludes the synthetic root entry to keep the count
+        # user-visible (issue #480). ``has_more`` means further pages exist or
+        # the folder walk stopped at the enumeration bound with folders unseen
+        # — never that the gallery merely exceeds GALLERY_SCAN_LIMIT while
+        # being fully enumerated (issue #708).
+        has_more = has_more or scan_truncated
         return {
             "folders": paginated,
             "count": len(paginated),
             "total": visible_count,
             "page": pg,
             "per_page": pp,
-            "has_more": app_module._apply_scan_limit(has_more, visible_count),
+            "has_more": has_more,
         }
 
     @app.route("/api/llm/tags", methods=["POST"])
