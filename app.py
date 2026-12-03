@@ -616,6 +616,12 @@ def index(subpath: str = ""):
     )
 
 
+def _range_int(digits: str, cap: int) -> int:
+    """int() saturated at cap; CPython raises ValueError past ~4300 digit runs."""
+    digits = digits.lstrip("0") or "0"
+    return cap if len(digits) > len(str(cap)) else int(digits)
+
+
 def _serve_video_with_range(source_path: Path):
     """Serve a video file with HTTP Range-request support for seeking/scrubbing.
 
@@ -634,20 +640,21 @@ def _serve_video_with_range(source_path: Path):
         return send_file(str(source_path))
 
     # Parse a single byte-range-spec (RFC 9110 §14.1.2): "start-end", "start-",
-    # or suffix form "-N" for the last N bytes.
-    match = re.match(r"bytes=(\d*)-(\d*)", range_header)
+    # or suffix form "-N" for the last N bytes. fullmatch makes a multi-range
+    # header fail to parse so it is ignored below, not partially honored.
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header)
     if not match or not (match.group(1) or match.group(2)):
-        # Absent or malformed (e.g. bare "bytes=-") — serve the full file.
+        # Absent, malformed (e.g. bare "bytes=-"), or multi-range — serve full.
         return send_file(str(source_path), conditional=False)
 
     first, last = match.group(1), match.group(2)
     if first:
-        start = int(first)
-        end = int(last) if last else file_size - 1
+        start = _range_int(first, file_size)
+        end = _range_int(last, file_size) if last else file_size - 1
     else:
         # bytes=-N selects the last N bytes; N=0 leaves start >= size so the
         # 416 branch below reports it unsatisfiable, not a phantom byte.
-        start = max(0, file_size - int(last))
+        start = max(0, file_size - _range_int(last, file_size))
         end = file_size - 1
 
     # A first-byte-pos at or beyond the representation size — which includes

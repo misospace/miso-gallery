@@ -187,3 +187,36 @@ def test_video_range_zero_byte_file_with_range_is_consistent(monkeypatch, tmp_pa
     assert resp.status_code == 416
     assert resp.headers["Content-Range"] == "bytes */0"
     assert len(resp.data) == int(resp.headers["Content-Length"])
+
+
+def test_video_range_huge_suffix_no_500(monkeypatch, tmp_path):
+    """A suffix-length of thousands of digits must not hit CPython's int-str
+    digit limit (ValueError -> 500); N >= file size selects the whole file."""
+    client, video_path = _build_client_with_video(monkeypatch, tmp_path)
+    full_data = video_path.read_bytes()
+
+    resp = client.get("/thumb/videos/test.mp4", headers={"Range": f"bytes=-{'9' * 5000}"})
+    assert resp.status_code == 206
+    assert resp.data == full_data
+    assert resp.headers["Content-Range"] == "bytes 0-10239/10240"
+
+
+def test_video_range_huge_start_returns_416(monkeypatch, tmp_path):
+    """A first-byte-pos of thousands of digits is unsatisfiable (416), not a 500."""
+    client, _ = _build_client_with_video(monkeypatch, tmp_path)
+
+    resp = client.get("/thumb/videos/test.mp4", headers={"Range": f"bytes={'9' * 5000}-"})
+    assert resp.status_code == 416
+    assert resp.headers["Content-Range"] == "bytes */10240"
+    assert len(resp.data) == int(resp.headers["Content-Length"])
+
+
+def test_video_range_multirange_ignored_returns_200(monkeypatch, tmp_path):
+    """A multi-range header is ignored (RFC 9110 §14.2): full 200, not a 206
+    answering only the first range."""
+    client, _ = _build_client_with_video(monkeypatch, tmp_path)
+
+    resp = client.get("/thumb/videos/test.mp4", headers={"Range": "bytes=0-100,200-300"})
+    assert resp.status_code == 200
+    assert len(resp.data) == 10240
+    assert "Content-Range" not in resp.headers
