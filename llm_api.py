@@ -177,9 +177,7 @@ def register_llm_routes(app, log_security_event) -> None:
                 continue
             filtered.append(item)
         paginated, total, pg, pp, has_more = app_module._paginate(filtered, page=page, per_page=per_page)
-        # Only report more results when the walk stopped at the enumeration
-        # bound with media unseen — not when the gallery merely exceeds
-        # GALLERY_SCAN_LIMIT but was fully enumerated (issue #708).
+        # A truncated walk left media unseen, so more exist even past the last page (#708).
         has_more = has_more or scan_truncated
         images = _page_images(app_module, paginated)
         return {
@@ -234,8 +232,7 @@ def register_llm_routes(app, log_security_event) -> None:
             all_media.append((mtime, item))
         all_media.sort(key=lambda entry: entry[0], reverse=True)
         paginated, total, pg, pp, has_more = app_module._paginate(all_media, page=page, per_page=per_page)
-        # Reflect only a walk truncated at the enumeration bound, not a gallery
-        # larger than GALLERY_SCAN_LIMIT that was fully enumerated (issue #708).
+        # A truncated walk left media unseen, so more exist even past the last page (#708).
         has_more = has_more or scan_truncated
         images = _page_images(app_module, [item for _mtime, item in paginated])
         return {
@@ -275,12 +272,9 @@ def register_llm_routes(app, log_security_event) -> None:
                 continue
             all_folders.append({"rel_path": rel_path, "name": folder.name, "parent": parent})
         paginated, total, pg, pp, has_more = app_module._paginate(all_folders, page=page, per_page=per_page)
-        visible_count = len(all_folders) - 1  # -1 for synthetic root entry
-        # ``total`` excludes the synthetic root entry to keep the count
-        # user-visible (issue #480). ``has_more`` means further pages exist or
-        # the folder walk stopped at the enumeration bound with folders unseen
-        # — never that the gallery merely exceeds GALLERY_SCAN_LIMIT while
-        # being fully enumerated (issue #708).
+        # total excludes the synthetic root so it matches has_more's math (issue #480).
+        visible_count = len(all_folders) - 1
+        # A truncated walk left folders unseen, so more exist even past the last page (#708).
         has_more = has_more or scan_truncated
         return {
             "folders": paginated,
