@@ -306,15 +306,15 @@ def _store_scan_result(cache_key: tuple, now: float, payload: object) -> None:
 RECENT_ENUMERATION_LIMIT = 50_000
 
 
-def iter_gallery_items(
+def scan_gallery_items(
     kind: str = "media",
     limit: int | None = None,
     root: Path | None = None,
-) -> list[Path]:
-    """Centralized bounded iterator for gallery filesystem scans.
+) -> tuple[list[Path], bool]:
+    """Centralized bounded gallery scan returning ``(items, scan_truncated)``.
 
-    Replaces duplicated rglob patterns across iter_gallery_items (kind="media"),
-    iter_gallery_items (kind="folders"), folder_cover_rel_path, and recent_view.
+    Single bounded walk behind :func:`iter_gallery_items` (folder covers and
+    duplicate detection) and the LLM enumeration endpoints.
 
     Results are cached per-process with a short TTL (GALLERY_SCAN_CACHE_TTL)
     so repeated scans within the window reuse a snapshot instead of re-walking
@@ -322,13 +322,25 @@ def iter_gallery_items(
     with limit=1) bypass the cache to maintain immediate consistency when files
     are added or deleted directly on disk.
 
+    ``scan_truncated`` is True only when the walk stopped at the collection cap
+    with a further *eligible* item left unseen, mirroring
+    :func:`recent_gallery_entries` (issue #689): trailing ineligible entries
+    (non-media names, hidden files, symlinks) never flag truncation, and a
+    gallery that fits entirely under the cap is reported as complete. Callers
+    that page over the result derive ``has_more`` from this flag instead of
+    comparing ``len(items)`` against ``GALLERY_SCAN_LIMIT`` — the enumeration is
+    bound by the requested ``limit`` (``LLM_ENUMERATION_LIMIT`` for the LLM
+    endpoints, issue #423), so a fully-enumerated gallery larger than
+    ``GALLERY_SCAN_LIMIT`` must not report more results (issue #708).
+
     Args:
         kind: "media" (files only), "folders" (dirs only), or "all" (both).
         limit: Maximum items to return. Defaults to GALLERY_SCAN_LIMIT.
         root: Optional root directory to scan. Defaults to DATA_FOLDER.
 
     Returns:
-        Sorted list of Path objects within the bound.
+        ``(sorted_items, scan_truncated)``: the sorted Path objects within the
+        bound and whether the walk stopped early with eligible items unseen.
     """
     app = _app()
     effective_limit = limit if limit is not None else app.GALLERY_SCAN_LIMIT
@@ -345,6 +357,7 @@ def iter_gallery_items(
             return cached_results
 
     results: list[Path] = []
+    scan_truncated = False
     # Collect first, sort second, then truncate. Collecting before truncating is
     # required so a small limit (e.g. folder covers asking for a single image)
     # returns the sorted-first item rather than an arbitrary filesystem-ordered
@@ -395,20 +408,43 @@ def iter_gallery_items(
                 # "all" accepts everything
                 if is_excluded_gallery_path(item):
                     continue
-                results.append(item)
             except (OSError, PermissionError):
                 continue
+            # Item is fully eligible here. When the collection already sits at
+            # the cap this is the (cap+1)-th eligible item, so the walk is
+            # genuinely truncated; the check runs only after every eligibility
+            # filter so trailing ineligible entries never flag it (issue #708,
+            # mirroring recent_gallery_entries / issue #689).
             if len(results) >= collection_cap:
+                scan_truncated = True
                 break
-        if len(results) >= collection_cap:
+            results.append(item)
+        if scan_truncated:
             break
     sorted_results = sorted(results, key=lambda p: p.relative_to(app.DATA_FOLDER).as_posix().lower())[:effective_limit]
+
+    # Cache stores ``(items, scan_truncated)`` so a cache hit reports the same
+    # truncation state as the cold walk.
+    payload = (sorted_results, scan_truncated)
 
     # Store in cache (only for larger queries), evicting the oldest entry
     # once the cap is exceeded so the cache stays bounded (issue #420).
     if effective_limit > 1:
-        _store_scan_result(cache_key, now, sorted_results)
-    return sorted_results
+        _store_scan_result(cache_key, now, payload)
+    return payload
+
+
+def iter_gallery_items(
+    kind: str = "media",
+    limit: int | None = None,
+    root: Path | None = None,
+) -> list[Path]:
+    """Bounded gallery scan returning only the sorted items.
+
+    Thin wrapper over :func:`scan_gallery_items`; call that directly when you
+    also need to know whether the walk was truncated (the LLM endpoints do).
+    """
+    return scan_gallery_items(kind, limit, root)[0]
 
 
 def recent_gallery_entries(

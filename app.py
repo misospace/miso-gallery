@@ -69,6 +69,7 @@ from gallery_scan import (
     media_metadata,
     recent_gallery_entries,
     sanitize_rel_path,
+    scan_gallery_items,
     source_file_path,
 )
 from health import health, storage_health, storage_health_read, storage_health_write
@@ -147,6 +148,7 @@ __all__ = [
     "media_metadata",
     "recent_gallery_entries",
     "sanitize_rel_path",
+    "scan_gallery_items",
     "source_file_path",
 ]
 
