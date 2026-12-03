@@ -633,15 +633,22 @@ def _serve_video_with_range(source_path: Path):
         # No Range header — serve the entire file
         return send_file(str(source_path))
 
-    # Parse Range header (expect format: "bytes=start-end" or "bytes=start-")
-    match = re.match(r"bytes=(\d+)-(\d*)", range_header)
-    if not match:
-        # Invalid Range header — serve full file without Range processing
+    # Parse a single byte-range-spec (RFC 9110 §14.1.2): "start-end", "start-",
+    # or suffix form "-N" for the last N bytes.
+    match = re.match(r"bytes=(\d*)-(\d*)", range_header)
+    if not match or not (match.group(1) or match.group(2)):
+        # Absent or malformed (e.g. bare "bytes=-") — serve the full file.
         return send_file(str(source_path), conditional=False)
 
-    start = int(match.group(1))
-    end_str = match.group(2)
-    end = int(end_str) if end_str else file_size - 1
+    first, last = match.group(1), match.group(2)
+    if first:
+        start = int(first)
+        end = int(last) if last else file_size - 1
+    else:
+        # bytes=-N selects the last N bytes; N=0 leaves start >= size so the
+        # 416 branch below reports it unsatisfiable, not a phantom byte.
+        start = max(0, file_size - int(last))
+        end = file_size - 1
 
     # A first-byte-pos at or beyond the representation size — which includes
     # every range on an empty file — is unsatisfiable (RFC 9110 §14.2): respond

@@ -117,6 +117,61 @@ def test_video_range_start_beyond_file_size_returns_416(monkeypatch, tmp_path):
     assert len(resp.data) == int(resp.headers["Content-Length"])
 
 
+def test_video_range_suffix_returns_last_n_bytes(monkeypatch, tmp_path):
+    """Suffix range bytes=-N (RFC 9110 §14.1.2) returns the last N bytes as 206."""
+    client, video_path = _build_client_with_video(monkeypatch, tmp_path)
+    full_data = video_path.read_bytes()
+
+    resp = client.get("/thumb/videos/test.mp4", headers={"Range": "bytes=-500"})
+    assert resp.status_code == 206
+    assert len(resp.data) == 500
+    assert resp.data == full_data[-500:]
+    assert resp.headers["Content-Range"] == "bytes 9740-10239/10240"
+    assert resp.headers["Content-Length"] == "500"
+    assert resp.headers["Accept-Ranges"] == "bytes"
+
+
+def test_video_range_suffix_larger_than_file_serves_whole(monkeypatch, tmp_path):
+    """bytes=-N with N >= file size selects the entire representation (RFC 9110)."""
+    client, video_path = _build_client_with_video(monkeypatch, tmp_path)
+    full_data = video_path.read_bytes()
+
+    resp = client.get("/thumb/videos/test.mp4", headers={"Range": "bytes=-999999"})
+    assert resp.status_code == 206
+    assert resp.data == full_data
+    assert resp.headers["Content-Range"] == "bytes 0-10239/10240"
+
+
+def test_video_range_suffix_zero_length_returns_416(monkeypatch, tmp_path):
+    """bytes=-0 selects no bytes: unsatisfiable, 416 with bytes */<size>."""
+    client, _ = _build_client_with_video(monkeypatch, tmp_path)
+
+    resp = client.get("/thumb/videos/test.mp4", headers={"Range": "bytes=-0"})
+    assert resp.status_code == 416
+    assert resp.headers["Content-Range"] == "bytes */10240"
+    assert len(resp.data) == int(resp.headers["Content-Length"])
+
+
+def test_video_range_suffix_on_empty_file_returns_416(monkeypatch, tmp_path):
+    """Every suffix range on an empty representation is unsatisfiable (416)."""
+    client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none")
+    (data_dir / "empty.mp4").write_bytes(b"")
+
+    resp = client.get("/thumb/empty.mp4", headers={"Range": "bytes=-5"})
+    assert resp.status_code == 416
+    assert resp.headers["Content-Range"] == "bytes */0"
+    assert len(resp.data) == int(resp.headers["Content-Length"])
+
+
+def test_video_range_bare_dash_invalid_returns_200(monkeypatch, tmp_path):
+    """A bare bytes=- (no first-pos, no suffix-length) is malformed: full 200."""
+    client, _ = _build_client_with_video(monkeypatch, tmp_path)
+
+    resp = client.get("/thumb/videos/test.mp4", headers={"Range": "bytes=-"})
+    assert resp.status_code == 200
+    assert len(resp.data) == 10240
+
+
 def test_video_range_zero_byte_file_with_range_is_consistent(monkeypatch, tmp_path):
     """Zero-byte video with a Range header must be a consistent response, never
     a Content-Length exceeding the body bytes (RFC 9110 §14.2: every byte range
