@@ -90,7 +90,7 @@ def test_nonce_is_per_request(monkeypatch, tmp_path):
 def test_index_has_no_inline_event_handlers(monkeypatch, tmp_path):
     # Inline on* attributes are silently dead under the nonce-only CSP.
     client = _build_client(monkeypatch, tmp_path)
-    for path in ("/", "/cats"):
+    for path in ("/", "/cats", "/trash"):
         resp = client.get(path)
         assert resp.status_code == 200
         html = resp.get_data(as_text=True)
@@ -107,3 +107,14 @@ def test_index_delete_and_tag_markup_carries_data_attributes(monkeypatch, tmp_pa
     assert 'data-delete-name="cat.jpg"' in html
     assert 'data-tag-path="cats/cat.jpg"' in html
     assert 'data-tag-name="cat.jpg"' in html
+
+
+def test_trash_empty_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_path):
+    # The Empty Trash confirm lives in the nonce script; on* attributes are dead under CSP.
+    client = _build_client(monkeypatch, tmp_path)
+    resp = client.get("/trash")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'id="emptyTrashForm"' in html
+    assert "Permanently delete all trashed items?" in html
+    assert "onsubmit=" not in html
