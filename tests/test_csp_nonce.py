@@ -90,7 +90,7 @@ def test_nonce_is_per_request(monkeypatch, tmp_path):
 def test_index_has_no_inline_event_handlers(monkeypatch, tmp_path):
     # Inline on* attributes are silently dead under the nonce-only CSP.
     client = _build_client(monkeypatch, tmp_path)
-    for path in ("/", "/cats"):
+    for path in ("/", "/cats", "/trash"):
         resp = client.get(path)
         assert resp.status_code == 200
         html = resp.get_data(as_text=True)
@@ -107,3 +107,27 @@ def test_index_delete_and_tag_markup_carries_data_attributes(monkeypatch, tmp_pa
     assert 'data-delete-name="cat.jpg"' in html
     assert 'data-tag-path="cats/cat.jpg"' in html
     assert 'data-tag-name="cat.jpg"' in html
+
+
+_EMPTY_TRASH_BINDING_RE = re.compile(
+    r"getElementById\(\s*['\"]emptyTrashForm['\"]\s*\)\s*\??\s*\.addEventListener\(\s*['\"]submit['\"]"
+)
+_EMPTY_TRASH_CONFIRM_RE = re.compile(
+    r"confirm\(\s*['\"]Permanently delete all trashed items\?['\"]"
+)
+
+
+def test_trash_empty_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_path):
+    # Markup checks alone would pass if the id stayed but the script binding was dropped,
+    # so assert the nonce script itself binds a submit listener to the form and confirms there.
+    client = _build_client(monkeypatch, tmp_path)
+    resp = client.get("/trash")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'id="emptyTrashForm"' in html
+    assert "onsubmit=" not in html
+    scripts = re.findall(r'<script nonce="[^"]+">(.*?)</script>', html, re.DOTALL)
+    assert scripts, "no nonce-bearing script rendered on /trash"
+    bound = [s for s in scripts if _EMPTY_TRASH_BINDING_RE.search(s)]
+    assert bound, "no submit listener binds #emptyTrashForm in any nonce script"
+    assert _EMPTY_TRASH_CONFIRM_RE.search(bound[0]), "submit listener does not call confirm() with the warning"

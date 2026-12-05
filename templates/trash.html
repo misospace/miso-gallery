@@ -22,7 +22,7 @@
   {% endwith %}
   <h2>🗑️ Trash</h2>
   <p><a href="/">← Back to Gallery</a></p>
-  <form method="POST" action="/trash/empty" onsubmit="return confirm('Permanently delete all trashed items?')">
+  <form method="POST" action="/trash/empty" id="emptyTrashForm">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <button class="danger" type="submit">Empty Trash</button>
   </form>
@@ -68,5 +68,8 @@
       localStorage.setItem('miso-auth-state', String(authed));
     });
   }
+  document.getElementById('emptyTrashForm')?.addEventListener('submit', (event) => {
+    if (!confirm('Permanently delete all trashed items?')) event.preventDefault();
+  });
 </script>
 </body></html>
