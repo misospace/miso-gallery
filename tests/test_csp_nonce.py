@@ -161,7 +161,8 @@ _PURGE_AUDIT_RETENTION_RE = re.compile(r'"retention_days":(\d+)')
 
 
 def _reset_rate_limiters() -> None:
-    # /trash/purge allows 5 requests per 60s; clear state so repeated test POSTs never trip 429.
+    # Clear shared sliding-window state so repeated test requests never trip 429
+    # (/trash views 30/60s, /trash/purge posts 5/60s).
     from security import FALLBACK_LIMITER, _primary_limiter
 
     FALLBACK_LIMITER.reset()
@@ -220,6 +221,7 @@ def _server_retention_days_after_purge(client, csrf: str, days: str, caplog) -> 
 def test_trash_purge_days_fallback_matches_server_default(monkeypatch, tmp_path, caplog):
     # The confirm must name the window the server actually applies: couple the
     # JS empty-days fallback literal to the retention_days the server records.
+    _reset_rate_limiters()
     client = _build_client(monkeypatch, tmp_path)
     html = client.get("/trash").get_data(as_text=True)
     fallback = _PURGE_JS_FALLBACK_RE.search(html)
@@ -237,6 +239,7 @@ def test_trash_purge_confirm_names_server_applied_retention(
     # number input accepts but int() rejects (1e3, 2.5) purge at the default, and
     # out-of-range values are clamped. Scraping the shipped JS and comparing against
     # the audited retention catches drift on either side.
+    _reset_rate_limiters()
     client = _build_client(monkeypatch, tmp_path)
     html = client.get("/trash").get_data(as_text=True)
     expected = _client_confirmed_days(_purge_listener_script(html), submitted)

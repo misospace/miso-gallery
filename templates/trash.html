@@ -72,7 +72,7 @@
     if (!confirm('Permanently delete all trashed items?')) event.preventDefault();
   });
   document.getElementById('purgeTrashForm')?.addEventListener('submit', (event) => {
-    // Narrower than Python int() (rejects '1_0'/unicode digits, unreachable via type=number): sign + digits clamped 1..3650, else the default, so '1e3' warns 30 not 1000.
+    // type=number accepts '1e3' but the server's int() rejects it: warn the default window.
     const SERVER_DEFAULT_DAYS = '30';
     const raw = event.target.elements.days.value.trim();
     const days = /^[-+]?\d+$/.test(raw)
