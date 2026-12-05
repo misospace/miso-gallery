@@ -148,3 +148,32 @@ def test_trash_purge_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_pat
     html = resp.get_data(as_text=True)
     assert 'name="days"' in html
     _assert_submit_confirm_wired(html, "purgeTrashForm", _PURGE_TRASH_CONFIRM_RE)
+
+
+_PURGE_JS_FALLBACK_RE = re.compile(r"elements\.days\.value\s*\|\|\s*['\"](\d+)['\"]")
+_PURGE_AUDIT_RETENTION_RE = re.compile(r'"retention_days":(\d+)')
+
+
+def test_trash_purge_days_fallback_matches_server_default(monkeypatch, tmp_path, caplog):
+    # The confirm must name the window the server actually applies: couple the
+    # JS empty-days fallback literal to the retention_days the server records.
+    client = _build_client(monkeypatch, tmp_path)
+    html = client.get("/trash").get_data(as_text=True)
+    fallback = _PURGE_JS_FALLBACK_RE.search(html)
+    assert fallback, "no empty-days fallback literal in the purge submit listener"
+
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    with caplog.at_level("INFO"):
+        resp = client.post(
+            "/trash/purge", data={"csrf_token": csrf, "days": ""}, follow_redirects=False
+        )
+    assert resp.status_code == 302
+    audit = [
+        _PURGE_AUDIT_RETENTION_RE.search(record.message)
+        for record in caplog.records
+        if '"event":"trash_purge"' in record.message
+        and '"outcome":"success"' in record.message
+        and _PURGE_AUDIT_RETENTION_RE.search(record.message)
+    ]
+    assert audit, "no trash_purge success audit event with retention_days for an empty days field"
+    assert fallback.group(1) == audit[0].group(1) == "30"
