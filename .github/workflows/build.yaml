@@ -20,7 +20,9 @@ jobs:
             platform: linux/arm64
             arch: arm64
     concurrency:
-      group: ${{ github.workflow }}-${{ matrix.arch }}
+      # PR number (or ref on push) keeps pull-request builds out of the main
+      # push group so PR traffic cannot evict a pending main build (issue #726).
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
