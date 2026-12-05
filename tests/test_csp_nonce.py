@@ -130,7 +130,9 @@ def _assert_submit_confirm_wired(html: str, form_id: str, confirm_re: re.Pattern
     assert scripts, "no nonce-bearing script rendered on /trash"
     bound = [s for s in scripts if binding_re.search(s)]
     assert bound, f"no submit listener binds #{form_id} in any nonce script"
-    assert confirm_re.search(bound[0]), f"#{form_id} submit listener does not call confirm() with the warning"
+    # Pin the confirm to the listener body so moving confirm() elsewhere in the script fails the check.
+    listener = bound[0][binding_re.search(bound[0]).start() :].split("});", 1)[0]
+    assert confirm_re.search(listener), f"#{form_id} submit listener body does not call confirm() with the warning"
 
 
 def test_trash_empty_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_path):
