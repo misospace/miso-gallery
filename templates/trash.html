@@ -72,8 +72,12 @@
     if (!confirm('Permanently delete all trashed items?')) event.preventDefault();
   });
   document.getElementById('purgeTrashForm')?.addEventListener('submit', (event) => {
-    // '30' mirrors the server-side fallback in trash_purge when the field is empty.
-    const days = event.target.elements.days.value || '30';
+    // Mirror trash_purge: int() accepts only sign + digits, clamped 1..3650, else the default (so '1e3' is not warned as entered).
+    const SERVER_DEFAULT_DAYS = '30';
+    const raw = event.target.elements.days.value.trim();
+    const days = /^[-+]?\d+$/.test(raw)
+      ? String(Math.max(1, Math.min(3650, Number(raw))))
+      : SERVER_DEFAULT_DAYS;
     if (!confirm(`Permanently delete all trashed items older than ${days} days?`)) event.preventDefault();
   });
 </script>
