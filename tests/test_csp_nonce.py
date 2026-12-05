@@ -109,25 +109,71 @@ def test_index_delete_and_tag_markup_carries_data_attributes(monkeypatch, tmp_pa
     assert 'data-tag-name="cat.jpg"' in html
 
 
-_EMPTY_TRASH_BINDING_RE = re.compile(
-    r"getElementById\(\s*['\"]emptyTrashForm['\"]\s*\)\s*\??\s*\.addEventListener\(\s*['\"]submit['\"]"
-)
 _EMPTY_TRASH_CONFIRM_RE = re.compile(
     r"confirm\(\s*['\"]Permanently delete all trashed items\?['\"]"
 )
+_PURGE_TRASH_CONFIRM_RE = re.compile(
+    r"confirm\(\s*`Permanently delete all trashed items older than \$\{days\} days\?`"
+)
+
+
+def _assert_submit_confirm_wired(html: str, form_id: str, confirm_re: re.Pattern) -> None:
+    # Markup checks alone would pass if the id stayed but the script binding was dropped,
+    # so require the nonce script itself to bind a submit listener that confirms.
+    assert f'id="{form_id}"' in html
+    binding_re = re.compile(
+        rf"getElementById\(\s*['\"]{form_id}['\"]\s*\)\s*\??\s*\.addEventListener\(\s*['\"]submit['\"]"
+    )
+    scripts = re.findall(r'<script nonce="[^"]+">(.*?)</script>', html, re.DOTALL)
+    assert scripts, "no nonce-bearing script rendered on /trash"
+    bound = [s for s in scripts if binding_re.search(s)]
+    assert bound, f"no submit listener binds #{form_id} in any nonce script"
+    assert confirm_re.search(bound[0]), f"#{form_id} submit listener does not call confirm() with the warning"
 
 
 def test_trash_empty_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_path):
-    # Markup checks alone would pass if the id stayed but the script binding was dropped,
-    # so assert the nonce script itself binds a submit listener to the form and confirms there.
     client = _build_client(monkeypatch, tmp_path)
     resp = client.get("/trash")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert 'id="emptyTrashForm"' in html
     assert "onsubmit=" not in html
-    scripts = re.findall(r'<script nonce="[^"]+">(.*?)</script>', html, re.DOTALL)
-    assert scripts, "no nonce-bearing script rendered on /trash"
-    bound = [s for s in scripts if _EMPTY_TRASH_BINDING_RE.search(s)]
-    assert bound, "no submit listener binds #emptyTrashForm in any nonce script"
-    assert _EMPTY_TRASH_CONFIRM_RE.search(bound[0]), "submit listener does not call confirm() with the warning"
+    _assert_submit_confirm_wired(html, "emptyTrashForm", _EMPTY_TRASH_CONFIRM_RE)
+
+
+def test_trash_purge_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_path):
+    # The confirm interpolates the days field so the warning names what gets deleted.
+    client = _build_client(monkeypatch, tmp_path)
+    resp = client.get("/trash")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'name="days"' in html
+    _assert_submit_confirm_wired(html, "purgeTrashForm", _PURGE_TRASH_CONFIRM_RE)
+
+
+_PURGE_JS_FALLBACK_RE = re.compile(r"elements\.days\.value\s*\|\|\s*['\"](\d+)['\"]")
+_PURGE_AUDIT_RETENTION_RE = re.compile(r'"retention_days":(\d+)')
+
+
+def test_trash_purge_days_fallback_matches_server_default(monkeypatch, tmp_path, caplog):
+    # The confirm must name the window the server actually applies: couple the
+    # JS empty-days fallback literal to the retention_days the server records.
+    client = _build_client(monkeypatch, tmp_path)
+    html = client.get("/trash").get_data(as_text=True)
+    fallback = _PURGE_JS_FALLBACK_RE.search(html)
+    assert fallback, "no empty-days fallback literal in the purge submit listener"
+
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    with caplog.at_level("INFO"):
+        resp = client.post(
+            "/trash/purge", data={"csrf_token": csrf, "days": ""}, follow_redirects=False
+        )
+    assert resp.status_code == 302
+    audit = [
+        _PURGE_AUDIT_RETENTION_RE.search(record.message)
+        for record in caplog.records
+        if '"event":"trash_purge"' in record.message
+        and '"outcome":"success"' in record.message
+        and _PURGE_AUDIT_RETENTION_RE.search(record.message)
+    ]
+    assert audit, "no trash_purge success audit event with retention_days for an empty days field"
+    assert fallback.group(1) == audit[0].group(1) == "30"
