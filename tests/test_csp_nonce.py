@@ -9,8 +9,10 @@ response's own Content-Security-Policy header.
 
 from __future__ import annotations
 
+import contextlib
 import re
 
+import pytest
 from PIL import Image
 
 from conftest import build_client
@@ -109,25 +111,147 @@ def test_index_delete_and_tag_markup_carries_data_attributes(monkeypatch, tmp_pa
     assert 'data-tag-name="cat.jpg"' in html
 
 
-_EMPTY_TRASH_BINDING_RE = re.compile(
-    r"getElementById\(\s*['\"]emptyTrashForm['\"]\s*\)\s*\??\s*\.addEventListener\(\s*['\"]submit['\"]"
-)
 _EMPTY_TRASH_CONFIRM_RE = re.compile(
     r"confirm\(\s*['\"]Permanently delete all trashed items\?['\"]"
 )
+_PURGE_TRASH_CONFIRM_RE = re.compile(
+    r"confirm\(\s*`Permanently delete all trashed items older than \$\{days\} days\?`"
+)
+
+
+def _assert_submit_confirm_wired(html: str, form_id: str, confirm_re: re.Pattern) -> None:
+    # Markup checks alone would pass if the id stayed but the script binding was dropped,
+    # so require the nonce script itself to bind a submit listener that confirms.
+    assert f'id="{form_id}"' in html
+    binding_re = re.compile(
+        rf"getElementById\(\s*['\"]{form_id}['\"]\s*\)\s*\??\s*\.addEventListener\(\s*['\"]submit['\"]"
+    )
+    scripts = re.findall(r'<script nonce="[^"]+">(.*?)</script>', html, re.DOTALL)
+    assert scripts, "no nonce-bearing script rendered on /trash"
+    bound = [s for s in scripts if binding_re.search(s)]
+    assert bound, f"no submit listener binds #{form_id} in any nonce script"
+    # Pin the confirm to the listener body so moving confirm() elsewhere in the script fails the check.
+    listener = bound[0][binding_re.search(bound[0]).start() :].split("});", 1)[0]
+    assert confirm_re.search(listener), f"#{form_id} submit listener body does not call confirm() with the warning"
 
 
 def test_trash_empty_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_path):
-    # Markup checks alone would pass if the id stayed but the script binding was dropped,
-    # so assert the nonce script itself binds a submit listener to the form and confirms there.
     client = _build_client(monkeypatch, tmp_path)
     resp = client.get("/trash")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert 'id="emptyTrashForm"' in html
     assert "onsubmit=" not in html
+    _assert_submit_confirm_wired(html, "emptyTrashForm", _EMPTY_TRASH_CONFIRM_RE)
+
+
+def test_trash_purge_confirm_is_wired_from_the_nonce_script(monkeypatch, tmp_path):
+    # The confirm interpolates the days field so the warning names what gets deleted.
+    client = _build_client(monkeypatch, tmp_path)
+    resp = client.get("/trash")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert 'name="days"' in html
+    _assert_submit_confirm_wired(html, "purgeTrashForm", _PURGE_TRASH_CONFIRM_RE)
+
+
+_PURGE_JS_FALLBACK_RE = re.compile(r"SERVER_DEFAULT_DAYS\s*=\s*['\"](\d+)['\"]")
+_PURGE_JS_INT_TEST_RE = re.compile(r"const days = /(\^\S+\$)/\.test\(raw\)")
+_PURGE_JS_CLAMP_RE = re.compile(r"Math\.max\(\s*(\d+)\s*,\s*Math\.min\(\s*(\d+)")
+_PURGE_AUDIT_RETENTION_RE = re.compile(r'"retention_days":(\d+)')
+
+
+def _reset_rate_limiters() -> None:
+    # Clear shared sliding-window state so repeated test requests never trip 429
+    # (/trash views 30/60s, /trash/purge posts 5/60s).
+    from security import FALLBACK_LIMITER, _primary_limiter
+
+    FALLBACK_LIMITER.reset()
+    if _primary_limiter is not None and _primary_limiter is not FALLBACK_LIMITER:
+        redis_client = getattr(_primary_limiter, "_client", None)
+        prefix = getattr(_primary_limiter, "_prefix", "")
+        if redis_client is not None and prefix:
+            with contextlib.suppress(Exception):
+                keys = list(redis_client.scan_iter(match=f"{prefix}:*"))
+                if keys:
+                    redis_client.delete(*keys)
+
+
+def _purge_listener_script(html: str) -> str:
     scripts = re.findall(r'<script nonce="[^"]+">(.*?)</script>', html, re.DOTALL)
-    assert scripts, "no nonce-bearing script rendered on /trash"
-    bound = [s for s in scripts if _EMPTY_TRASH_BINDING_RE.search(s)]
-    assert bound, "no submit listener binds #emptyTrashForm in any nonce script"
-    assert _EMPTY_TRASH_CONFIRM_RE.search(bound[0]), "submit listener does not call confirm() with the warning"
+    bound = [
+        s
+        for s in scripts
+        if re.search(
+            r"getElementById\(\s*['\"]purgeTrashForm['\"]\s*\)\s*\??\s*\.addEventListener\(\s*['\"]submit['\"]", s
+        )
+    ]
+    assert bound, "no submit listener binds #purgeTrashForm in any nonce script"
+    return bound[0]
+
+
+def _client_confirmed_days(script: str, value: str) -> str:
+    # Replay the scraped listener logic on `value` with JS semantics: re.ASCII keeps \d ASCII-only, unlike Python's.
+    default = _PURGE_JS_FALLBACK_RE.search(script).group(1)
+    predicate = _PURGE_JS_INT_TEST_RE.search(script).group(1)
+    low, high = (int(n) for n in _PURGE_JS_CLAMP_RE.search(script).groups())
+    raw = value.strip()
+    if re.match(predicate, raw, re.ASCII):
+        return str(max(low, min(high, int(raw))))
+    return default
+
+
+def _server_retention_days_after_purge(client, csrf: str, days: str, caplog) -> str:
+    _reset_rate_limiters()
+    with caplog.at_level("INFO"):
+        resp = client.post(
+            "/trash/purge", data={"csrf_token": csrf, "days": days}, follow_redirects=False
+        )
+    assert resp.status_code == 302
+    audit = [
+        _PURGE_AUDIT_RETENTION_RE.search(record.message)
+        for record in caplog.records
+        if '"event":"trash_purge"' in record.message
+        and '"outcome":"success"' in record.message
+        and _PURGE_AUDIT_RETENTION_RE.search(record.message)
+    ]
+    assert audit, f"no trash_purge success audit event with retention_days for days={days!r}"
+    return audit[-1].group(1)
+
+
+def test_trash_purge_days_fallback_matches_server_default(monkeypatch, tmp_path, caplog):
+    # The confirm must name the window the server actually applies: couple the
+    # JS empty-days fallback literal to the retention_days the server records.
+    _reset_rate_limiters()
+    client = _build_client(monkeypatch, tmp_path)
+    html = client.get("/trash").get_data(as_text=True)
+    fallback = _PURGE_JS_FALLBACK_RE.search(html)
+    assert fallback, "no empty-days fallback literal in the purge submit listener"
+
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    assert fallback.group(1) == _server_retention_days_after_purge(client, csrf, "", caplog) == "30"
+
+
+@pytest.mark.parametrize("submitted", ["", "1e3", "2.5", "0", "-4", "4000", "007", " 12 "])
+def test_trash_purge_confirm_names_server_applied_retention(
+    monkeypatch, tmp_path, caplog, submitted
+):
+    # The confirm must echo what trash_purge will apply, not the raw field: values a
+    # number input accepts but int() rejects (1e3, 2.5) purge at the default, and
+    # out-of-range values are clamped. Scraping the shipped JS and comparing against
+    # the audited retention catches drift on either side.
+    _reset_rate_limiters()
+    client = _build_client(monkeypatch, tmp_path)
+    html = client.get("/trash").get_data(as_text=True)
+    expected = _client_confirmed_days(_purge_listener_script(html), submitted)
+    csrf = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
+    assert _server_retention_days_after_purge(client, csrf, submitted, caplog) == expected
+
+
+def test_purge_confirm_replay_matches_js_ascii_digits(monkeypatch, tmp_path):
+    # JS \d rejects Unicode digits that Python int() parses, so the replay must fall back like the browser.
+    _reset_rate_limiters()
+    client = _build_client(monkeypatch, tmp_path)
+    html = client.get("/trash").get_data(as_text=True)
+    script = _purge_listener_script(html)
+    default = _PURGE_JS_FALLBACK_RE.search(script).group(1)
+    assert _client_confirmed_days(script, "١٢") == default
