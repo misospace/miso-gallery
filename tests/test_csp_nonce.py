@@ -190,12 +190,12 @@ def _purge_listener_script(html: str) -> str:
 
 
 def _client_confirmed_days(script: str, value: str) -> str:
-    # Replay the scraped listener logic (predicate, clamp, default) on `value`, not a copy of it.
+    # Replay the scraped listener logic on `value` with JS semantics: re.ASCII keeps \d ASCII-only, unlike Python's.
     default = _PURGE_JS_FALLBACK_RE.search(script).group(1)
     predicate = _PURGE_JS_INT_TEST_RE.search(script).group(1)
     low, high = (int(n) for n in _PURGE_JS_CLAMP_RE.search(script).groups())
     raw = value.strip()
-    if re.match(predicate, raw):
+    if re.match(predicate, raw, re.ASCII):
         return str(max(low, min(high, int(raw))))
     return default
 
@@ -245,3 +245,13 @@ def test_trash_purge_confirm_names_server_applied_retention(
     expected = _client_confirmed_days(_purge_listener_script(html), submitted)
     csrf = re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
     assert _server_retention_days_after_purge(client, csrf, submitted, caplog) == expected
+
+
+def test_purge_confirm_replay_matches_js_ascii_digits(monkeypatch, tmp_path):
+    # JS \d rejects Unicode digits that Python int() parses, so the replay must fall back like the browser.
+    _reset_rate_limiters()
+    client = _build_client(monkeypatch, tmp_path)
+    html = client.get("/trash").get_data(as_text=True)
+    script = _purge_listener_script(html)
+    default = _PURGE_JS_FALLBACK_RE.search(script).group(1)
+    assert _client_confirmed_days(script, "١٢") == default
