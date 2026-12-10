@@ -69,6 +69,13 @@ jobs:
       - name: Build test image
         run: docker build -t miso-gallery:test .
 
+      # Artifact compliance check for the locally built image (issue #713):
+      # required notices and the AGPL license label must be present. The
+      # Release workflow runs the same script against the published tag with
+      # a --revision pin.
+      - name: Verify required notices in built image
+        run: scripts/check_image_compliance.sh miso-gallery:test
+
       - name: Run container
         run: |
           docker run -d --name gallery -p 5000:5000 -v /tmp/test_images:/data -e SECRET_KEY=test-secret-key-for-ci miso-gallery:test
