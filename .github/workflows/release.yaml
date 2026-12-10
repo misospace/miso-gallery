@@ -113,6 +113,13 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
+          # Custom labels override the metadata-action defaults, so the
+          # released image is tied to the exact tag revision and license
+          # instead of a mutable ref (issue #713).
+          labels: |
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.revision=${{ needs.resolve-release.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.resolve-release.outputs.version }}
 
       - name: Check for pre-built image from CI build
         id: prebuilt
@@ -212,3 +219,28 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           docker buildx imagetools inspect ghcr.io/${{ github.repository }}:${{ needs.resolve-release.outputs.version }}
+
+  # Release-time artifact compliance check (issue #713): the published image
+  # must carry the required notices and be built from the exact tagged
+  # revision, not from a mutable branch.
+  compliance:
+    runs-on: ubuntu-latest
+    needs: [resolve-release, merge]
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout release revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-release.outputs.sha }}
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify published image notices and revision
+        run: scripts/check_image_compliance.sh "ghcr.io/${{ github.repository }}:${{ needs.resolve-release.outputs.version }}" --revision "${{ needs.resolve-release.outputs.sha }}"
