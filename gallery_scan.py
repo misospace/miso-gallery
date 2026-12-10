@@ -113,9 +113,10 @@ def format_size(size: int) -> str:
     return f"{value:.1f} TB"
 
 
-def is_media_file(path: Path) -> bool:
+def is_media_file(path: Path, image_only: bool = False) -> bool:
     app = _app()
-    if not path.is_file() or path.suffix.lower() not in app.IMAGE_EXTENSIONS + app.VIDEO_EXTENSIONS:
+    accepted_suffixes = app.IMAGE_EXTENSIONS if image_only else app.IMAGE_EXTENSIONS + app.VIDEO_EXTENSIONS
+    if not path.is_file() or path.suffix.lower() not in accepted_suffixes:
         return False
     # Reject symlinks that resolve outside DATA_FOLDER (e.g. foo.png -> /etc/passwd).
     # Symlinks that stay inside DATA_FOLDER are still served.
@@ -334,7 +335,8 @@ def scan_gallery_items(
     ``GALLERY_SCAN_LIMIT`` must not report more results (issue #708).
 
     Args:
-        kind: "media" (files only), "folders" (dirs only), or "all" (both).
+        kind: "media" (files only), "images" (image files only), "folders"
+        (dirs only), or "all" (both).
         limit: Maximum items to return. Defaults to GALLERY_SCAN_LIMIT.
         root: Optional root directory to scan. Defaults to DATA_FOLDER.
 
@@ -388,11 +390,11 @@ def scan_gallery_items(
             # the per-entry check still decides every item, so excluded
             # paths cannot enter ``results`` either way.
             dirnames[:] = [d for d in dirnames if not is_excluded_gallery_path(Path(dirpath) / d)]
-        # A media item is never a directory, so for ``media`` only the file
-        # names are listed. ``is_media_file()`` stays a file-only predicate
-        # (never called on directory entries) and the walk does no per-entry
-        # work on directories it can only discard.
-        names = filenames if kind == "media" else [*dirnames, *filenames]
+        # A media item is never a directory, so for ``media``/``images`` only
+        # the file names are listed. ``is_media_file()`` stays a file-only
+        # predicate (never called on directory entries) and the walk does no
+        # per-entry work on directories it can only discard.
+        names = filenames if kind in ("media", "images") else [*dirnames, *filenames]
         for name in names:
             item = Path(dirpath) / name
             try:
@@ -401,7 +403,7 @@ def scan_gallery_items(
                     continue
                 # is_media_file() rejects non-files itself, so no separate
                 # is_file() probe (one stat fewer per media item per scan).
-                if kind == "media" and not is_media_file(item):
+                if kind in ("media", "images") and not is_media_file(item, image_only=(kind == "images")):
                     continue
                 if kind == "folders" and not item.is_dir():
                     continue
