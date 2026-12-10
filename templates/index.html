@@ -346,24 +346,37 @@
       if (!folderCards.length) return;
       folderCards.forEach((card) => {
         const name = (card.querySelector('.folder-name')?.textContent || '').toLowerCase();
-        card.style.display = !query || name.includes(query) ? '' : 'none';
+        const visible = !query || name.includes(query);
+        card.style.display = visible ? '' : 'none';
+        // A card the filter hides must leave the selection so bulk actions cannot reach it (Issue #741).
+        if (!visible) {
+          const selector = card.querySelector('input.selector');
+          if (selector) selector.checked = false;
+        }
       });
+      syncSelectionState();
     }
     categorySearchInput?.addEventListener('input', applyCategorySearchFilter);
-    applyCategorySearchFilter();
 
     function getSelectors() { return Array.from(document.querySelectorAll('input.selector[name="filenames"], input.selector[name="folders"]')); }
+    // Bulk actions must never reach cards the category filter hides (Issue #741).
+    function getVisibleSelectors() {
+      return getSelectors().filter((selector) => {
+        const card = selector.closest('[data-image-card]') || selector.closest('[data-folder-card]');
+        return !card || card.style.display !== 'none';
+      });
+    }
     function syncSelectionState() {
-      const selectors = getSelectors();
-      const selectedCount = selectors.filter(s => s.checked).length;
-      const totalCount = selectors.length;
+      const visibleSelectors = getVisibleSelectors();
+      const selectedCount = visibleSelectors.filter(s => s.checked).length;
+      const totalCount = visibleSelectors.length;
       const bulkDeleteBtn = document.getElementById('bulkDeleteBtn');
       const selectionActions = document.getElementById('selectionActions');
       const selectionCount = document.getElementById('selectionCount');
       const clearSelectionBtn = document.getElementById('clearSelectionBtn');
       const selectAllBtn = document.getElementById('selectAllBtn');
       const deselectAllBtn = document.getElementById('deselectAllBtn');
-      selectors.forEach((selector) => {
+      getSelectors().forEach((selector) => {
         const card = selector.closest('[data-image-card]') || selector.closest('[data-folder-card]');
         card?.classList.toggle('selected', selector.checked);
       });
@@ -374,12 +387,18 @@
       if (selectAllBtn) { selectAllBtn.disabled = totalCount === 0 || selectedCount === totalCount; }
       if (deselectAllBtn) { deselectAllBtn.disabled = selectedCount === 0; }
     }
-    function setAllSelections(checked) { getSelectors().forEach((selector) => selector.checked = checked); syncSelectionState(); }
-    function confirmBulkDelete() { const c = getSelectors().filter(s => s.checked).length; return c > 0 && confirm(`Delete ${c} selected image(s)?`); }
+    function setAllSelections(checked) {
+      // Deselect clears hidden cards too, so they cannot rejoin the selection when the filter is cleared.
+      const targets = checked ? getVisibleSelectors() : getSelectors();
+      targets.forEach((selector) => selector.checked = checked);
+      syncSelectionState();
+    }
+    function confirmBulkDelete() { const c = getVisibleSelectors().filter(s => s.checked).length; return c > 0 && confirm(`Delete ${c} selected image(s)?`); }
     document.getElementById('selectAllBtn')?.addEventListener('click', () => setAllSelections(true));
     document.getElementById('deselectAllBtn')?.addEventListener('click', () => setAllSelections(false));
     document.getElementById('clearSelectionBtn')?.addEventListener('click', () => setAllSelections(false));
     getSelectors().forEach((selector) => selector.addEventListener('change', syncSelectionState));
+    applyCategorySearchFilter();
     syncSelectionState();
 
     // CSP blocks inline on* handlers; gate every submit here, including implicit submits with no submitter.
