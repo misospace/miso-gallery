@@ -18,7 +18,7 @@ from flask import request
 
 from auth import require_api_key_with_scope
 from security import rate_limit, sanitize_path
-from tag_store import MAX_TAG_CHARS, MAX_TAGS_PER_REQUEST
+from tag_store import MAX_TAG_CHARS, MAX_TAGS_PER_REQUEST, normalize_tags
 from thumbnails import batch_remove_thumbnails, remove_thumbnail_cache_for
 from trash import move_to_trash
 from webhook_tasks import _validate_task_name
@@ -309,7 +309,7 @@ def register_llm_routes(app, log_security_event) -> None:
         if len(tags) > MAX_TAGS_PER_REQUEST:
             log_security_event("llm_tags", "rejected", reason="tag_limit_exceeded")
             return {"error": f"Too many tags (max {MAX_TAGS_PER_REQUEST} per request)"}, 400
-        normalized_tags = sorted({str(tag).strip() for tag in tags if str(tag).strip()})
+        normalized_tags = normalize_tags(tags)
         if action == "add" and any(len(tag) > MAX_TAG_CHARS for tag in normalized_tags):
             log_security_event("llm_tags", "rejected", reason="tag_limit_exceeded")
             return {"error": f"Tag exceeds maximum length of {MAX_TAG_CHARS} characters"}, 400

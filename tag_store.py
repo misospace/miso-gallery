@@ -25,6 +25,16 @@ MAX_TAG_CHARS = 200
 MAX_TAGS_PER_REQUEST = 50
 
 
+def normalize_tags(tags: Sequence[object]) -> list[str]:
+    """Normalize untrusted tag input: stringify, strip, drop empties, dedupe, sort.
+
+    Module-level so every caller applies exactly one normalization rule: the
+    store normalizes on write and the LLM tag route imports this instead of
+    re-implementing the rule inline.
+    """
+    return sorted({str(tag).strip() for tag in tags if str(tag).strip()})
+
+
 def validate_tags(tags: Sequence[str]) -> str | None:
     """Return an error message when the stripped tag list exceeds caps, else None."""
     if len(tags) > MAX_TAGS_PER_REQUEST:
@@ -116,10 +126,6 @@ class TagStore:
                 result = operation(connection)
         return result
 
-    @staticmethod
-    def _normalize_tags(tags: Sequence[object]) -> list[str]:
-        return sorted({str(tag).strip() for tag in tags if str(tag).strip()})
-
     def get_tags(self, media_path: str) -> list[str]:
         """Return the persisted tags for one media path."""
         rows = self._run(
@@ -160,7 +166,7 @@ class TagStore:
 
     def add_tags(self, media_path: str, tags: Sequence[object]) -> list[str]:
         """Add tags idempotently and return all current tags for the media."""
-        normalized = self._normalize_tags(tags)
+        normalized = normalize_tags(tags)
         if normalized:
             self._run(
                 lambda connection: connection.executemany(
@@ -172,7 +178,7 @@ class TagStore:
 
     def remove_tags(self, media_path: str, tags: Sequence[object]) -> list[str]:
         """Remove tags idempotently and return all current tags for the media."""
-        normalized = self._normalize_tags(tags)
+        normalized = normalize_tags(tags)
         if normalized:
             self._run(
                 lambda connection: connection.executemany(
