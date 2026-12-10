@@ -98,8 +98,8 @@ class TestIterGalleryItemsSortsBeforeTruncating:
     """iter_gallery_items must sort before applying ``limit`` (issue #325).
 
     A small limit asks for the sorted-first items, not an arbitrary
-    filesystem-ordered prefix. Regression guard for the folder-cover path,
-    which calls ``iter_gallery_items(kind="media", limit=1, root=...)``.
+    filesystem-ordered prefix. Regression guard for the folder-cover
+    path, which calls ``iter_gallery_items(kind="images", limit=1, root=...)``.
     """
 
     @staticmethod
@@ -267,6 +267,19 @@ class TestIterGalleryItemsPrunesExcludedTrees:
         ]
         for name in (".thumb_cache", ".trash", ".hidden"):
             self._assert_never_opened(opened, data_dir, name)
+
+    def test_images_kind_returns_image_files_only(self, monkeypatch, tmp_path):
+        """kind="images" accepts IMAGE_EXTENSIONS only and leaves kind="media"
+        results for the same root untouched (scan cache is keyed by kind)."""
+        app_module, data_dir, _ = self._bootstrap(monkeypatch, tmp_path)
+        (data_dir / "clip.mp4").write_bytes(b"\x00")
+        (data_dir / "loop.gif").write_bytes(b"\x00")
+
+        images = self._rel(data_dir, app_module.iter_gallery_items(kind="images"))
+        assert images == ["apple.webp", "mango.jpg", "sub/inner.png", "zebra.png"]
+
+        media = self._rel(data_dir, app_module.iter_gallery_items(kind="media"))
+        assert media == ["apple.webp", "clip.mp4", "loop.gif", "mango.jpg", "sub/inner.png", "zebra.png"]
 
     def test_configured_thumbnail_cache_name_is_pruned(self, monkeypatch, tmp_path):
         """A custom non-dot cache name proves pruning follows the configured
@@ -468,7 +481,8 @@ class TestScanLimitConstant:
 
 
 class TestFolderCoverDelegatesToIterGalleryItems:
-    """folder_cover_rel_path delegates to iter_gallery_items (issue #325)."""
+    """folder_cover_rel_path delegates to iter_gallery_items with kind="images"
+    (issues #325, #743)."""
 
     def test_cover_uses_iter_gallery_items(self, monkeypatch, tmp_path):
         """folder_cover_rel_path should use iter_gallery_items with root=folder."""
@@ -503,7 +517,7 @@ class TestFolderCoverDelegatesToIterGalleryItems:
         app_module.THUMBNAIL_CACHE_DIR = data_dir / ".thumb_cache"
         app_module.app.config["TESTING"] = True
 
-        # folder_cover_rel_path should return the first sorted media file
+        # folder_cover_rel_path should return the first sorted image file
         cover = app_module.folder_cover_rel_path("photos")
         assert cover is not None
         assert "cover.png" in cover
@@ -543,6 +557,73 @@ class TestFolderCoverDelegatesToIterGalleryItems:
         # Should return None since the only media file is in an excluded path
         cover = app_module.folder_cover_rel_path("photos")
         assert cover is None
+
+    def test_cover_skips_folder_with_only_videos(self, monkeypatch, tmp_path):
+        """A folder holding only videos must not get a cover (issue #743)."""
+        data_dir = tmp_path / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / ".thumb_cache").mkdir(exist_ok=True)
+
+        videos_only = data_dir / "clips"
+        videos_only.mkdir()
+        (videos_only / "clip.mp4").write_bytes(b"\x00")
+        (videos_only / "loop.gif").write_bytes(b"\x00")
+
+        monkeypatch.setenv("DATA_FOLDER", str(data_dir))
+        monkeypatch.setenv("AUTH_TYPE", "local")
+        monkeypatch.setenv("ADMIN_PASSWORD", "pass123")
+        monkeypatch.setenv("OIDC_ENABLED", "false")
+        monkeypatch.setenv("SECRET_KEY", "test-secret-ci-gateway")
+        monkeypatch.setenv("LLM_API_KEYS", "agent-key")
+        monkeypatch.setenv("GALLERY_AUTO_FOLDER_COVERS", "true")
+
+        for mod in ("auth", "oidc", "llm_api", "gallery_scan", "app"):
+            sys.modules.pop(mod, None)
+
+        import app as app_module
+        app_module.DATA_FOLDER = data_dir
+        app_module.THUMBNAIL_CACHE_DIR = data_dir / ".thumb_cache"
+        app_module.app.config["TESTING"] = True
+
+        # Cover-cache keys are folder rel paths shared across tmp dirs, so stale entries can leak.
+        import thumbnails
+        thumbnails._FOLDER_COVER_CACHE.clear()
+
+        assert app_module.folder_cover_rel_path("clips") is None
+
+    def test_cover_prefers_image_over_video_sorting_first(self, monkeypatch, tmp_path):
+        """The cover must be the first sorted image, never a video before it
+        (issue #743)."""
+        data_dir = tmp_path / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / ".thumb_cache").mkdir(exist_ok=True)
+
+        mixed = data_dir / "mixed"
+        mixed.mkdir()
+        (mixed / "a.mp4").write_bytes(b"\x00")
+        (mixed / "b.png").write_bytes(b"\x00")
+
+        monkeypatch.setenv("DATA_FOLDER", str(data_dir))
+        monkeypatch.setenv("AUTH_TYPE", "local")
+        monkeypatch.setenv("ADMIN_PASSWORD", "pass123")
+        monkeypatch.setenv("OIDC_ENABLED", "false")
+        monkeypatch.setenv("SECRET_KEY", "test-secret-ci-gateway")
+        monkeypatch.setenv("LLM_API_KEYS", "agent-key")
+        monkeypatch.setenv("GALLERY_AUTO_FOLDER_COVERS", "true")
+
+        for mod in ("auth", "oidc", "llm_api", "gallery_scan", "app"):
+            sys.modules.pop(mod, None)
+
+        import app as app_module
+        app_module.DATA_FOLDER = data_dir
+        app_module.THUMBNAIL_CACHE_DIR = data_dir / ".thumb_cache"
+        app_module.app.config["TESTING"] = True
+
+        import thumbnails
+        thumbnails._FOLDER_COVER_CACHE.clear()
+
+        cover = app_module.folder_cover_rel_path("mixed")
+        assert cover == "mixed/b.png"
 
     def test_iter_gallery_items_root_parameter(self, monkeypatch, tmp_path):
         """iter_gallery_items should accept root parameter for scoped scans."""

@@ -310,7 +310,7 @@ def folder_cover_rel_path(folder_rel_path: str) -> str | None:
         return None
 
     # Delegate to iter_gallery_items for bounded, exclusion-aware scanning.
-    items = app.iter_gallery_items(kind="media", limit=1, root=folder_path)
+    items = app.iter_gallery_items(kind="images", limit=1, root=folder_path)
 
     if not items:
         _remember_folder_cover(folder_rel_path, now, None)
