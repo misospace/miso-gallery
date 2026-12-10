@@ -15,7 +15,9 @@ visible-only selection contract:
 - bulk counts, Select all, and the delete confirmation all go through
   getVisibleSelectors();
 - deselect-all clears every selector, so hidden cards cannot rejoin the
-  selection when the filter is cleared.
+  selection when the filter is cleared;
+- initial load attaches the selection listeners, runs the filter, then
+  resyncs — the order is pinned so reordering the load-time calls fails.
 """
 
 from __future__ import annotations
@@ -51,8 +53,9 @@ def test_category_filter_drops_hidden_cards_from_selection(monkeypatch, tmp_path
     assert hidden, "filter has no hidden-card branch"
     assert "querySelector('input.selector')" in hidden.group(1)
     assert "selector.checked = false" in hidden.group(1)
-    # Resync so counts and button state reflect the new visibility.
-    assert "syncSelectionState();" in body
+    # The resync must run after the uncheck loop so counts and button state
+    # reflect the new visibility.
+    assert body.index("selector.checked = false") < body.index("syncSelectionState();")
 
 
 def test_bulk_paths_target_only_visible_selectors(monkeypatch, tmp_path):
@@ -75,3 +78,17 @@ def test_select_all_checks_visible_only_and_deselect_clears_everything(monkeypat
     script = _index_script(monkeypatch, tmp_path)
     body = _function_body(script, "function setAllSelections(checked)")
     assert "checked ? getVisibleSelectors() : getSelectors()" in body
+
+
+def test_initial_load_runs_filter_after_listeners_then_sync(monkeypatch, tmp_path):
+    script = _index_script(monkeypatch, tmp_path)
+    # The bare "applyCategorySearchFilter();" statement is the initial-load call:
+    # the definition reads "function applyCategorySearchFilter() {" and the input
+    # listener passes the reference without calling it. The 4-space-indented
+    # "syncSelectionState();" match is the load-time call; the resyncs inside
+    # applyCategorySearchFilter/setAllSelections are indented deeper.
+    select_all_listener = script.index("getElementById('selectAllBtn')?.addEventListener('click'")
+    change_listener = script.index("addEventListener('change', syncSelectionState)")
+    filter_call = script.index("\n    applyCategorySearchFilter();")
+    sync_call = script.index("\n    syncSelectionState();", filter_call)
+    assert select_all_listener < change_listener < filter_call < sync_call
