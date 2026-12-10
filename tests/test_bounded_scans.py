@@ -7,6 +7,7 @@ and return has_more when the scan was truncated.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -624,6 +625,45 @@ class TestFolderCoverDelegatesToIterGalleryItems:
 
         cover = app_module.folder_cover_rel_path("mixed")
         assert cover == "mixed/b.png"
+
+    def test_cover_self_heals_stale_cached_video_cover(self, monkeypatch, tmp_path):
+        """A cache entry pointing at a video (written by the pre-fix media
+        scan) must be re-scanned image-only, not served (issue #743)."""
+        data_dir = tmp_path / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / ".thumb_cache").mkdir(exist_ok=True)
+
+        mixed = data_dir / "mixed"
+        mixed.mkdir()
+        (mixed / "a.mp4").write_bytes(b"\x00")
+        (mixed / "b.png").write_bytes(b"\x00")
+
+        monkeypatch.setenv("DATA_FOLDER", str(data_dir))
+        monkeypatch.setenv("AUTH_TYPE", "local")
+        monkeypatch.setenv("ADMIN_PASSWORD", "pass123")
+        monkeypatch.setenv("OIDC_ENABLED", "false")
+        monkeypatch.setenv("SECRET_KEY", "test-secret-ci-gateway")
+        monkeypatch.setenv("LLM_API_KEYS", "agent-key")
+        monkeypatch.setenv("GALLERY_AUTO_FOLDER_COVERS", "true")
+
+        for mod in ("auth", "oidc", "llm_api", "gallery_scan", "app"):
+            sys.modules.pop(mod, None)
+
+        import app as app_module
+        app_module.DATA_FOLDER = data_dir
+        app_module.THUMBNAIL_CACHE_DIR = data_dir / ".thumb_cache"
+        app_module.app.config["TESTING"] = True
+
+        import thumbnails
+        thumbnails._FOLDER_COVER_CACHE.clear()
+        # Seed the entry the pre-fix scan would have written: the first
+        # sorted media file was the video, which still exists on disk.
+        thumbnails._FOLDER_COVER_CACHE["mixed"] = (time.time(), "mixed/a.mp4")
+
+        cover = app_module.folder_cover_rel_path("mixed")
+        assert cover == "mixed/b.png"
+        # The healed image replaces the stale video entry in the cache.
+        assert thumbnails._FOLDER_COVER_CACHE["mixed"][1] == "mixed/b.png"
 
     def test_iter_gallery_items_root_parameter(self, monkeypatch, tmp_path):
         """iter_gallery_items should accept root parameter for scoped scans."""
