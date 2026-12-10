@@ -1177,8 +1177,10 @@ def restore_from_trash(item_name: str, data_folder: Path) -> bool:
     # Refuse items that are symlinks or contain symlinks: shutil.copytree
     # defaults to symlinks=False and would inline symlink-target contents
     # into DATA_FOLDER, making external files reachable via /images/ etc.
-    if item.is_symlink() or (item.is_dir() and _find_symlinks(item)):
-        symlinks = [item] if item.is_symlink() else _find_symlinks(item)
+    # _find_symlinks reports the root itself when it is a symlink, so this
+    # single walk covers both the item and its contents.
+    symlinks = _find_symlinks(item)
+    if symlinks:
         for link in symlinks:
             logger.warning(
                 "Refusing to restore trash item %r: contains symlink %s",
