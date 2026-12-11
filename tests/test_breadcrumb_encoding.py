@@ -44,6 +44,37 @@ def test_nested_tricky_names_render_encoded_breadcrumb_href(monkeypatch, tmp_pat
     assert 'href="/summer 2024"' not in bc
 
 
+def test_ancestor_hash_or_question_crumb_href_reaches_parent_listing(monkeypatch, tmp_path):
+    client, data_dir = _build_client(monkeypatch, tmp_path)
+    (data_dir / "2026 #Trips" / "Snow").mkdir(parents=True)
+    (data_dir / "q?mark" / "inner").mkdir(parents=True)
+
+    cases = (
+        ("/2026%20%23Trips/Snow", "2026 #Trips", "/2026%20%23Trips"),
+        ("/q%3Fmark/inner", "q?mark", "/q%3Fmark"),
+    )
+    for request_path, folder, expected_href in cases:
+        resp = client.get(request_path)
+        assert resp.status_code == 200
+        page = resp.get_data(as_text=True)
+
+        header = {html.unescape(text): href for href, text in _ANCHOR_RE.findall(_breadcrumb(page))}
+        assert header.get(folder) == expected_href, (
+            f"{request_path}: header crumb href {header.get(folder)!r} != {expected_href!r}"
+        )
+
+        drawer = {html.unescape(name): href for href, name in _DRAWER_ANCHOR_RE.findall(page)}
+        assert drawer.get(folder) == header[folder], f"{request_path}: drawer href differs from header"
+
+        # Following the crumb must open the parent listing with the folder as current crumb.
+        parent = client.get(header[folder])
+        assert parent.status_code == 200
+        parent_bc = _breadcrumb(parent.get_data(as_text=True))
+        assert parent_bc.strip().endswith(html.escape(folder)), (
+            f"{header[folder]!r} did not render {folder!r} as the current folder"
+        )
+
+
 def test_ampersand_folder_href_has_no_bare_amp(monkeypatch, tmp_path):
     client, data_dir = _build_client(monkeypatch, tmp_path)
     (data_dir / "a & b" / "inner").mkdir(parents=True)
