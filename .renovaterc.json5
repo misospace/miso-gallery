@@ -37,5 +37,16 @@
       matchUpdateTypes: ["major"],
       groupName: "Python majors",
     },
+    {
+      // Renovate resolves mise tools against upstream trackers (python/cpython tags), but
+      // `mise lock` needs the python-build-standalone artifacts, which lag the tag by
+      // hours to days (#740: tagged Dec 8 12:07 UTC, artifacts published Dec 9 03:19 UTC;
+      // the bump ran in between, `mise lock` could not resolve 3.15.3, and mise refused
+      // to replace the locked 3.15.2, so the PR shipped the pin without the lock).
+      // Age-gating lets the artifacts exist first, so pin and lock land in one PR (#579).
+      description: "Age-gate mise pin bumps until tool artifacts are published",
+      matchManagers: ["mise"],
+      minimumReleaseAge: "7 days",
+    },
   ],
 }
