@@ -564,7 +564,9 @@ def index(subpath: str = ""):
         crumbs = ['<a href="/">Home</a>']
         for i, part in enumerate(parts[:-1]):
             path = "/".join(parts[: i + 1])
-            crumbs.append(f'<a href="/{html.escape(path)}">{html.escape(part)}</a>')
+            # Issue #742: url_for percent-encodes; html.escape quote=True also escapes the & and ' it leaves raw.
+            href = html.escape(url_for("index", subpath=path), quote=True)
+            crumbs.append(f'<a href="{href}">{html.escape(part)}</a>')
         crumbs.append(html.escape(parts[-1]))
         breadcrumb = " / ".join(crumbs)
 
