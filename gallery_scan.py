@@ -70,11 +70,6 @@ def _paginate(items, page=1, per_page=GALLERY_PAGE_DEFAULT):
     return paginated, total, page, per_page, has_more
 
 
-def _apply_scan_limit(has_more: bool, scanned_count: int) -> bool:
-    """More results may exist beyond the page when the scan hit GALLERY_SCAN_LIMIT."""
-    return has_more or scanned_count >= _app().GALLERY_SCAN_LIMIT
-
-
 def _parse_pagination(args):
     """Parse pagination query params from request.args. Returns (page, per_page)."""
     app = _app()
