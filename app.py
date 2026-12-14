@@ -504,6 +504,14 @@ def index(subpath: str = ""):
         if not is_item_dir and suffix not in IMAGE_EXTENSIONS and suffix not in VIDEO_EXTENSIONS:
             continue
 
+        item_stat = None
+        if not is_item_dir:
+            try:
+                item_stat = item.stat()
+            except OSError:
+                # Vanished between iterdir() and stat() — drop the item (issue #668).
+                continue
+
         # Scan limit (Issue #386): truncation means an eligible item is actually
         # dropped past the cap — a folder ending exactly at the cap is complete (issue #762).
         if len(items) >= GALLERY_SCAN_LIMIT:
@@ -523,11 +531,6 @@ def index(subpath: str = ""):
                 }
             )
         else:
-            try:
-                item_stat = item.stat()
-            except OSError:
-                # Vanished between iterdir() and stat() — drop the item (issue #668).
-                continue
             stats["images"] += 1
             is_video = suffix in PREVIEW_VIDEO_EXTENSIONS
             items.append(
@@ -558,8 +561,6 @@ def index(subpath: str = ""):
         stats["folders"] = sum(1 for i in items if i.get("is_dir"))
         stats["images"] = sum(1 for i in items if not i.get("is_dir"))
 
-    # Detect scan truncation (Issue #349). has_more is exact: the scan loop sets
-    # it only when an eligible item is truly dropped past the cap (issue #762).
     scan_truncated = has_more
     scan_limit = GALLERY_SCAN_LIMIT
 

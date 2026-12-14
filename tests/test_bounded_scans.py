@@ -829,6 +829,43 @@ class TestIndexViewScanTruncation:
         assert "link.png" not in text
         assert "readme.txt" not in text
 
+    def test_index_view_no_banner_when_media_past_cap_vanishes(self, tmp_path, monkeypatch):
+        """Issue #762 review: a media file that vanishes between iterdir() and
+        stat() is not an eligible item, so the cap check must not flag it."""
+        from contextlib import suppress
+        from pathlib import Path
+
+        from conftest import build_client
+        client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none", extra_env={"GALLERY_SCAN_LIMIT": "50"})
+        # Wipe the default fixtures so the root holds exactly the cap many items.
+        for existing in data_dir.rglob("*"):
+            if existing.is_file():
+                existing.unlink()
+        for empty_dir in [d for d in data_dir.rglob("*") if d.is_dir()]:
+            with suppress(OSError):
+                empty_dir.rmdir()
+        for i in range(50):
+            (data_dir / f"img{i:04d}.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+        # Sorts after the capped prefix, so it is walked only once the cap is
+        # reached. The patch below makes it behave as if deleted after listing.
+        (data_dir / "zzz_ghost.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+
+        real_stat = Path.stat
+
+        def vanishing_stat(self, **kwargs):
+            if self.name == "zzz_ghost.jpg":
+                raise OSError("vanished between iterdir() and stat()")
+            return real_stat(self, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", vanishing_stat)
+
+        resp = client.get("/")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert "Gallery scan limit reached" not in text
+        assert all(f"img{i:04d}.jpg" in text for i in range(50))
+        assert "zzz_ghost.jpg" not in text
+
 
 class TestSubfolderScanLimit:
     """index() should respect GALLERY_SCAN_LIMIT when browsing subfolders (issue #386)."""
