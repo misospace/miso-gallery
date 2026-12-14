@@ -774,6 +774,98 @@ class TestIndexViewScanTruncation:
         text = resp.data.decode()
         assert "Gallery scan limit reached" in text
 
+    def test_index_view_no_banner_at_exact_scan_limit(self, tmp_path, monkeypatch):
+        """Issue #762: a root folder holding exactly GALLERY_SCAN_LIMIT items is
+        a complete listing — no banner, and every item is shown."""
+        from contextlib import suppress
+
+        from conftest import build_client
+        client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none", extra_env={"GALLERY_SCAN_LIMIT": "50"})
+        # Wipe the default fixtures so the root holds exactly the cap many items.
+        for existing in data_dir.rglob("*"):
+            if existing.is_file():
+                existing.unlink()
+        for empty_dir in [d for d in data_dir.rglob("*") if d.is_dir()]:
+            with suppress(OSError):
+                empty_dir.rmdir()
+        for i in range(50):
+            (data_dir / f"img{i:04d}.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+
+        resp = client.get("/")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert "Gallery scan limit reached" not in text
+        assert all(f"img{i:04d}.jpg" in text for i in range(50))
+
+    def test_index_view_no_banner_at_exact_limit_with_trailing_ineligible(self, tmp_path, monkeypatch):
+        """Issue #762: trailing ineligible entries (symlink, non-media file) past
+        exactly the cap many eligible items must not flag truncation (#689 pattern)."""
+        import os as os_module
+        from contextlib import suppress
+
+        from conftest import build_client
+        client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none", extra_env={"GALLERY_SCAN_LIMIT": "50"})
+        # Wipe the default fixtures so the root holds exactly the cap many items.
+        for existing in data_dir.rglob("*"):
+            if existing.is_file():
+                existing.unlink()
+        for empty_dir in [d for d in data_dir.rglob("*") if d.is_dir()]:
+            with suppress(OSError):
+                empty_dir.rmdir()
+        for i in range(50):
+            (data_dir / f"img{i:04d}.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+        # Both entries sort after the capped prefix, so they are walked only
+        # once the cap is reached — neither may flag truncation.
+        outside = tmp_path / "outside.png"
+        outside.write_bytes(b"\xff\xd8\xff\xe0")
+        os_module.symlink(outside, data_dir / "link.png")
+        (data_dir / "readme.txt").write_text("not media")
+
+        resp = client.get("/")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert "Gallery scan limit reached" not in text
+        assert all(f"img{i:04d}.jpg" in text for i in range(50))
+        assert "link.png" not in text
+        assert "readme.txt" not in text
+
+    def test_index_view_no_banner_when_media_past_cap_vanishes(self, tmp_path, monkeypatch):
+        """Issue #762 review: a media file that vanishes between iterdir() and
+        stat() is not an eligible item, so the cap check must not flag it."""
+        from contextlib import suppress
+        from pathlib import Path
+
+        from conftest import build_client
+        client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none", extra_env={"GALLERY_SCAN_LIMIT": "50"})
+        # Wipe the default fixtures so the root holds exactly the cap many items.
+        for existing in data_dir.rglob("*"):
+            if existing.is_file():
+                existing.unlink()
+        for empty_dir in [d for d in data_dir.rglob("*") if d.is_dir()]:
+            with suppress(OSError):
+                empty_dir.rmdir()
+        for i in range(50):
+            (data_dir / f"img{i:04d}.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+        # Sorts after the capped prefix, so it is walked only once the cap is
+        # reached. The patch below makes it behave as if deleted after listing.
+        (data_dir / "zzz_ghost.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+
+        real_stat = Path.stat
+
+        def vanishing_stat(self, **kwargs):
+            if self.name == "zzz_ghost.jpg":
+                raise OSError("vanished between iterdir() and stat()")
+            return real_stat(self, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", vanishing_stat)
+
+        resp = client.get("/")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert "Gallery scan limit reached" not in text
+        assert all(f"img{i:04d}.jpg" in text for i in range(50))
+        assert "zzz_ghost.jpg" not in text
+
 
 class TestSubfolderScanLimit:
     """index() should respect GALLERY_SCAN_LIMIT when browsing subfolders (issue #386)."""
@@ -817,6 +909,29 @@ class TestSubfolderScanLimit:
         assert resp.status_code == 200
         text = resp.data.decode()
         assert "Gallery scan limit reached" not in text
+
+    def test_subfolder_no_banner_at_exact_scan_limit(self, tmp_path, monkeypatch):
+        """Issue #762: the shared listing loop must not flag a subfolder that
+        ends exactly at GALLERY_SCAN_LIMIT either."""
+        from conftest import build_client
+        client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none", extra_env={"GALLERY_SCAN_LIMIT": "50"})
+        # Remove default fixture files
+        for f in data_dir.iterdir():
+            if f.is_file() and f.name not in (".thumb_cache",):
+                f.unlink()
+
+        # Create a subfolder with exactly the scan limit many files
+        subfolder = data_dir / "exact_folder"
+        subfolder.mkdir()
+        for i in range(50):
+            (subfolder / f"img{i:04d}.jpg").write_bytes(b"\xff\xd8\xff\xe0")
+
+        # Browse the subfolder — complete listing, no banner
+        resp = client.get("/exact_folder")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert "Gallery scan limit reached" not in text
+        assert all(f"img{i:04d}.jpg" in text for i in range(50))
 
 
 class TestRecentBoundedScan:
