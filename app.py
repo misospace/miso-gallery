@@ -487,12 +487,10 @@ def index(subpath: str = ""):
 
     # Root category filter (Issue #51) applies during the scan, before the cap, so matches beyond it are found (Issue #756).
     searching = bool(search_query) and not safe_subpath
-    search_more = False
 
     has_more = False
     for item in sorted(folder_path.iterdir(), key=lambda p: p.name.lower()):
-        # Search matches folder names only (Issue #51), so entries that cannot
-        # match are dropped before the per-entry stat calls below (Issue #756).
+        # Search matches folder names only (Issue #51), so non-matching entries skip the per-entry stats below.
         if searching and search_query not in item.name.lower():
             continue
 
@@ -513,7 +511,7 @@ def index(subpath: str = ""):
 
         if is_item_dir:
             if searching and len(items) >= GALLERY_SCAN_LIMIT:
-                search_more = True
+                has_more = True
                 break
             stats["folders"] += 1
             cover_rel_path = folder_cover_rel_path(rel_path)
@@ -555,9 +553,6 @@ def index(subpath: str = ""):
         if not searching and len(items) >= GALLERY_SCAN_LIMIT:
             has_more = True
             break
-
-    if search_more:
-        has_more = True
 
     # Location uploads land in, when it is inside the gallery root so the
     # upload button can deep-link there (issue #485).
