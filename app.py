@@ -50,7 +50,6 @@ from gallery_scan import (
     GALLERY_SCAN_CACHE_TTL,
     GALLERY_SCAN_LIMIT,
     RECENT_ENUMERATION_LIMIT,
-    _apply_scan_limit,
     _gallery_item_rel_path,
     _gallery_scan_cache,
     _invalidate_gallery_scan_cache,
@@ -129,7 +128,6 @@ __all__ = [
     "GALLERY_SCAN_CACHE_TTL",
     "GALLERY_SCAN_LIMIT",
     "RECENT_ENUMERATION_LIMIT",
-    "_apply_scan_limit",
     "_gallery_item_rel_path",
     "_gallery_scan_cache",
     "_invalidate_gallery_scan_cache",
@@ -502,6 +500,16 @@ def index(subpath: str = ""):
         rel_path = f"{safe_subpath}/{item.name}".lstrip("/") if safe_subpath else item.name
         rel_path = rel_path.replace("\\", "/")
 
+        suffix = item.suffix.lower()
+        if not is_item_dir and suffix not in IMAGE_EXTENSIONS and suffix not in VIDEO_EXTENSIONS:
+            continue
+
+        # Scan limit (Issue #386): truncation means an eligible item is actually
+        # dropped past the cap — a folder ending exactly at the cap is complete (issue #762).
+        if len(items) >= GALLERY_SCAN_LIMIT:
+            has_more = True
+            break
+
         if is_item_dir:
             stats["folders"] += 1
             cover_rel_path = folder_cover_rel_path(rel_path)
@@ -514,14 +522,14 @@ def index(subpath: str = ""):
                     "is_dir": True,
                 }
             )
-        elif item.suffix.lower() in IMAGE_EXTENSIONS or item.suffix.lower() in VIDEO_EXTENSIONS:
+        else:
             try:
                 item_stat = item.stat()
             except OSError:
                 # Vanished between iterdir() and stat() — drop the item (issue #668).
                 continue
             stats["images"] += 1
-            is_video = item.suffix.lower() in PREVIEW_VIDEO_EXTENSIONS
+            is_video = suffix in PREVIEW_VIDEO_EXTENSIONS
             items.append(
                 {
                     "name": item.name,
@@ -535,11 +543,6 @@ def index(subpath: str = ""):
                     "media_type": "video" if is_video else "image",
                 }
             )
-
-        # Apply scan limit to subfolder browsing (Issue #386).
-        if len(items) >= GALLERY_SCAN_LIMIT:
-            has_more = True
-            break
 
     # Location uploads land in, when it is inside the gallery root so the
     # upload button can deep-link there (issue #485).
@@ -555,9 +558,9 @@ def index(subpath: str = ""):
         stats["folders"] = sum(1 for i in items if i.get("is_dir"))
         stats["images"] = sum(1 for i in items if not i.get("is_dir"))
 
-    # Detect scan truncation (Issue #349).
-    scanned_count = stats["folders"] + stats["images"]
-    scan_truncated = _apply_scan_limit(has_more=has_more, scanned_count=scanned_count)
+    # Detect scan truncation (Issue #349). has_more is exact: the scan loop sets
+    # it only when an eligible item is truly dropped past the cap (issue #762).
+    scan_truncated = has_more
     scan_limit = GALLERY_SCAN_LIMIT
 
     parent_url = None
