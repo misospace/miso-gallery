@@ -6,6 +6,7 @@ and return has_more when the scan was truncated.
 
 from __future__ import annotations
 
+import pathlib
 import shutil
 import sys
 import time
@@ -964,3 +965,52 @@ class TestRootSearchBeforeListingCap:
         assert 'href="/beta"' in text
         assert 'href="/gamma"' not in text
         assert "Gallery scan limit reached" in text
+
+    def test_search_excludes_symlinks_and_hidden_paths(self, tmp_path, monkeypatch):
+        """Name matching must not bypass the symlink / hidden-path exclusions."""
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (data_dir / "target").mkdir()
+        (data_dir / ".target-hidden").mkdir()
+        (data_dir / "target-link").symlink_to(outside)
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/target"' in text
+        assert "target-link" not in text
+        assert "target-hidden" not in text
+
+    def test_search_does_not_stat_non_matching_entries(self, tmp_path, monkeypatch):
+        """Search matches on the name, so only matching entries are stat'ed.
+
+        Stat'ing every root entry made a filtered request cost O(N) syscalls on
+        a large gallery; the scan must not stat entries that cannot match.
+        """
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for i in range(40):
+            (data_dir / f"other-{i:02d}").mkdir()
+        (data_dir / "target").mkdir()
+
+        calls = {"n": 0}
+        original_is_symlink = pathlib.Path.is_symlink
+        original_is_dir = pathlib.Path.is_dir
+
+        def counting_is_symlink(self):
+            calls["n"] += 1
+            return original_is_symlink(self)
+
+        def counting_is_dir(self):
+            calls["n"] += 1
+            return original_is_dir(self)
+
+        monkeypatch.setattr(pathlib.Path, "is_symlink", counting_is_symlink)
+        monkeypatch.setattr(pathlib.Path, "is_dir", counting_is_dir)
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        assert 'href="/target"' in resp.data.decode()
+        assert calls["n"] <= 8, (
+            f"search stat'ed {calls['n']} paths for a single match among 41 entries"
+        )

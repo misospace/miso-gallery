@@ -491,6 +491,11 @@ def index(subpath: str = ""):
 
     has_more = False
     for item in sorted(folder_path.iterdir(), key=lambda p: p.name.lower()):
+        # Search matches folder names only (Issue #51), so entries that cannot
+        # match are dropped before the per-entry stat calls below (Issue #756).
+        if searching and search_query not in item.name.lower():
+            continue
+
         # Skip symlinks to prevent filesystem traversal outside the data root,
         # and use the same hidden-segment exclusion as iter_gallery_items() so
         # dotfiles / dot-folders (e.g. `.git/HEAD`, `.DS_Store`) cannot surface
@@ -507,8 +512,6 @@ def index(subpath: str = ""):
         rel_path = rel_path.replace("\\", "/")
 
         if is_item_dir:
-            if searching and search_query not in item.name.lower():
-                continue
             if searching and len(items) >= GALLERY_SCAN_LIMIT:
                 search_more = True
                 break
