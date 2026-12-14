@@ -343,6 +343,9 @@ def log_security_event(event: str, outcome: str, *, request_id: str = "", **fiel
 configure_oauth(app)
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 VIDEO_EXTENSIONS = (".gif", ".mp4", ".webm", ".mov")
+# /thumb Range-serves all of them, but a GIF still gets Content-Type image/gif.
+# <video> cannot decode that, so previews must treat GIF as an image.
+PREVIEW_VIDEO_EXTENSIONS = tuple(ext for ext in VIDEO_EXTENSIONS if ext != ".gif")
 FAVICON_URL = os.environ.get("FAVICON_URL", "").strip()
 
 PWA_THEME_COLOR = "#0d0d0d"
@@ -518,7 +521,7 @@ def index(subpath: str = ""):
                 # Vanished between iterdir() and stat() — drop the item (issue #668).
                 continue
             stats["images"] += 1
-            is_video = item.suffix.lower() in VIDEO_EXTENSIONS
+            is_video = item.suffix.lower() in PREVIEW_VIDEO_EXTENSIONS
             items.append(
                 {
                     "name": item.name,
