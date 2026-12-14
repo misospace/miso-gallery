@@ -521,7 +521,7 @@ def index(subpath: str = ""):
                 # Vanished between iterdir() and stat() — drop the item (issue #668).
                 continue
             stats["images"] += 1
-            is_video = item.suffix.lower() in VIDEO_EXTENSIONS
+            is_video = item.suffix.lower() in PREVIEW_VIDEO_EXTENSIONS
             items.append(
                 {
                     "name": item.name,
