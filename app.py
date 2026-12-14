@@ -485,6 +485,10 @@ def index(subpath: str = ""):
     items = []
     stats = {"folders": 0, "images": 0}
 
+    # Root category filter (Issue #51) applies during the scan, before the cap, so matches beyond it are found (Issue #756).
+    searching = bool(search_query) and not safe_subpath
+    search_more = False
+
     has_more = False
     for item in sorted(folder_path.iterdir(), key=lambda p: p.name.lower()):
         # Skip symlinks to prevent filesystem traversal outside the data root,
@@ -503,6 +507,11 @@ def index(subpath: str = ""):
         rel_path = rel_path.replace("\\", "/")
 
         if is_item_dir:
+            if searching and search_query not in item.name.lower():
+                continue
+            if searching and len(items) >= GALLERY_SCAN_LIMIT:
+                search_more = True
+                break
             stats["folders"] += 1
             cover_rel_path = folder_cover_rel_path(rel_path)
             items.append(
@@ -515,6 +524,9 @@ def index(subpath: str = ""):
                 }
             )
         elif item.suffix.lower() in IMAGE_EXTENSIONS or item.suffix.lower() in VIDEO_EXTENSIONS:
+            # Search is folders-only (Issue #51).
+            if searching:
+                continue
             try:
                 item_stat = item.stat()
             except OSError:
@@ -536,10 +548,13 @@ def index(subpath: str = ""):
                 }
             )
 
-        # Apply scan limit to subfolder browsing (Issue #386).
-        if len(items) >= GALLERY_SCAN_LIMIT:
+        # Apply scan limit to unfiltered browsing (Issue #386).
+        if not searching and len(items) >= GALLERY_SCAN_LIMIT:
             has_more = True
             break
+
+    if search_more:
+        has_more = True
 
     # Location uploads land in, when it is inside the gallery root so the
     # upload button can deep-link there (issue #485).
@@ -547,13 +562,6 @@ def index(subpath: str = ""):
         upload_dir_rel = UPLOAD_DIR.resolve().relative_to(DATA_FOLDER.resolve()).as_posix()
     except (ValueError, OSError):
         upload_dir_rel = ""
-
-    # Apply category search filter (root only).
-    # Issue #51 expects folder/category name substring matching.
-    if search_query and not safe_subpath:
-        items = [i for i in items if i.get("is_dir") and search_query in i["name"].lower()]
-        stats["folders"] = sum(1 for i in items if i.get("is_dir"))
-        stats["images"] = sum(1 for i in items if not i.get("is_dir"))
 
     # Detect scan truncation (Issue #349).
     scanned_count = stats["folders"] + stats["images"]

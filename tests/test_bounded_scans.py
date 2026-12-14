@@ -6,6 +6,7 @@ and return has_more when the scan was truncated.
 
 from __future__ import annotations
 
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -885,3 +886,81 @@ class TestRecentBoundedScan:
         assert newest_pos < first_card_pos + 2000, (
             "newest file should appear near the top of /recent"
         )
+
+
+class TestRootSearchBeforeListingCap:
+    """Root category search must be applied during the scan, before the cap (issue #756).
+
+    The old post-loop filter only saw the capped prefix, so a matching folder
+    sorting beyond GALLERY_SCAN_LIMIT was never found (regression of the
+    folder-name search from issue #51). Rendered results still respect the cap.
+    """
+
+    @staticmethod
+    def _client(tmp_path, monkeypatch, limit: str = "2"):
+        from conftest import build_client
+
+        client, data_dir = build_client(
+            monkeypatch,
+            tmp_path,
+            auth_type="none",
+            extra_env={"GALLERY_SCAN_LIMIT": limit},
+        )
+        # Wipe the default fixture files (sample.png, copy.png, cats/) so we
+        # control the root layout; keep .thumb_cache.
+        for f in data_dir.iterdir():
+            if f.name == ".thumb_cache":
+                continue
+            if f.is_dir():
+                shutil.rmtree(f)
+            else:
+                f.unlink()
+        return client, data_dir
+
+    def test_search_finds_match_beyond_listing_cap(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("a-first", "b-second", "z-target"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/?q=z-target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/z-target"' in text
+        # a-first and b-second filled the old capped window before the match.
+        assert 'href="/a-first"' not in text
+
+    def test_search_is_case_insensitive_and_folders_only(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        (data_dir / "zoo").mkdir()
+        (data_dir / "zoo.png").write_bytes(b"\x00")
+
+        resp = client.get("/?q=ZOO")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/zoo"' in text
+        assert "zoo.png" not in text
+
+    def test_search_results_respect_listing_cap(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("target-1", "target-2", "target-3"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert text.count('class="folder-card"') == 2
+        assert 'href="/target-3"' not in text
+        assert "Gallery scan limit reached" in text
+
+    def test_unfiltered_root_browsing_still_respects_cap(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("alpha", "beta", "gamma"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/alpha"' in text
+        assert 'href="/beta"' in text
+        assert 'href="/gamma"' not in text
+        assert "Gallery scan limit reached" in text
