@@ -561,9 +561,9 @@ def index(subpath: str = ""):
     except (ValueError, OSError):
         upload_dir_rel = ""
 
-    # Detect scan truncation (Issue #349).
+    # Detect scan truncation (Issue #349). A root search scans the whole folder, so has_more alone is exact.
     scanned_count = stats["folders"] + stats["images"]
-    scan_truncated = _apply_scan_limit(has_more=has_more, scanned_count=scanned_count)
+    scan_truncated = has_more if searching else _apply_scan_limit(has_more=has_more, scanned_count=scanned_count)
     scan_limit = GALLERY_SCAN_LIMIT
 
     parent_url = None

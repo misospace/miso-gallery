@@ -953,6 +953,19 @@ class TestRootSearchBeforeListingCap:
         assert 'href="/target-3"' not in text
         assert "Gallery scan limit reached" in text
 
+    def test_search_at_exact_cap_does_not_flag_truncation(self, tmp_path, monkeypatch):
+        """A search that matches exactly the cap shows every match, so no truncation banner."""
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("target-1", "target-2"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/target-1"' in text
+        assert 'href="/target-2"' in text
+        assert "Gallery scan limit reached" not in text
+
     def test_unfiltered_root_browsing_still_respects_cap(self, tmp_path, monkeypatch):
         client, data_dir = self._client(tmp_path, monkeypatch)
         for name in ("alpha", "beta", "gamma"):
