@@ -84,7 +84,7 @@
     {% for item in items %}
       <div class="image-card" style="position:relative;">
         {% if item.media_type == "video" %}
-        <video src="{{ item.thumb }}" controls preload="metadata" muted playsinline alt="{{ item.name }}"></video>
+        <video src="{{ item.thumb }}" controls preload="metadata" muted playsinline loading="lazy" alt="{{ item.name }}"></video>
         {% else %}
         <a href="{{ item.url }}" class="image-card-link" target="_blank">
           <img src="{{ item.thumb }}" alt="{{ item.name }}" loading="lazy" decoding="async" fetchpriority="low">

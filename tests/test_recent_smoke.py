@@ -299,6 +299,7 @@ def test_recent_renders_video_preview_not_image_tag(monkeypatch, tmp_path):
     video_tags = re.findall(r"<video\b[^>]*>", html)
     assert video_tags, "No <video> element rendered"
     assert not any("autoplay" in tag for tag in video_tags), "Video preview autoplays"
+    assert all('loading="lazy"' in tag for tag in video_tags), "Video preview omits lazy loading"
 
     # The card keeps a working link to the media itself.
     view_links = re.findall(r'href="(/view/recent-clip\.mp4)"', html)
