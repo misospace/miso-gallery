@@ -50,7 +50,6 @@ from gallery_scan import (
     GALLERY_SCAN_CACHE_TTL,
     GALLERY_SCAN_LIMIT,
     RECENT_ENUMERATION_LIMIT,
-    _apply_scan_limit,
     _gallery_item_rel_path,
     _gallery_scan_cache,
     _invalidate_gallery_scan_cache,
@@ -129,7 +128,6 @@ __all__ = [
     "GALLERY_SCAN_CACHE_TTL",
     "GALLERY_SCAN_LIMIT",
     "RECENT_ENUMERATION_LIMIT",
-    "_apply_scan_limit",
     "_gallery_item_rel_path",
     "_gallery_scan_cache",
     "_invalidate_gallery_scan_cache",
@@ -561,9 +559,11 @@ def index(subpath: str = ""):
     except (ValueError, OSError):
         upload_dir_rel = ""
 
-    # Detect scan truncation (Issue #349). A root search scans the whole folder, so has_more alone is exact.
-    scanned_count = stats["folders"] + stats["images"]
-    scan_truncated = has_more if searching else _apply_scan_limit(has_more=has_more, scanned_count=scanned_count)
+    # Detect scan truncation (Issue #349). The loop breaks with has_more=True
+    # on every truncation path — the search cap, and the browse cap below it —
+    # and a loop that runs to exhaustion left fewer items than the cap, so
+    # has_more alone is exact.
+    scan_truncated = has_more
     scan_limit = GALLERY_SCAN_LIMIT
 
     parent_url = None
