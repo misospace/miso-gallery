@@ -277,3 +277,38 @@ def test_recent_truncation_and_results_with_one_eligible_beyond_limit(monkeypatc
         "img_2.png",
         "sample.png",
     ]
+
+
+def test_recent_renders_video_preview_not_image_tag(monkeypatch, tmp_path):
+    """Regression (issue #757): a video on Recent must render a <video> preview,
+    never an <img> pointing at the video response, while keeping a working
+    media link and not autoplaying. Images keep rendering image thumbnails."""
+    client = _build_client(monkeypatch, tmp_path)
+    data_dir = tmp_path / "data"
+    (data_dir / "recent-clip.mp4").write_bytes(b"\x00" * 256)
+
+    html = client.get("/recent").get_data(as_text=True)
+
+    video_srcs = re.findall(r'<video[^>]*\bsrc="([^"]+)"', html)
+    img_srcs = re.findall(r'<img[^>]*\bsrc="([^"]+)"', html)
+
+    video_thumb = "/thumb/recent-clip.mp4"
+    assert video_thumb in video_srcs, "Video card did not render a <video> preview"
+    assert video_thumb not in img_srcs, "Video card still points an <img> at a video"
+
+    video_tags = re.findall(r"<video\b[^>]*>", html)
+    assert video_tags, "No <video> element rendered"
+    assert not any("autoplay" in tag for tag in video_tags), "Video preview autoplays"
+
+    # The card keeps a working link to the media itself.
+    view_links = re.findall(r'href="(/view/recent-clip\.mp4)"', html)
+    assert view_links, "Video card lost its media link"
+    media = client.get("/view/recent-clip.mp4")
+    assert media.status_code == 200
+    assert media.headers.get("Content-Type", "").startswith("video/")
+
+    # Image cards still render real image thumbnails.
+    assert "/thumb/cats/cat.jpg" in img_srcs
+    image = client.get("/thumb/cats/cat.jpg")
+    assert image.status_code == 200
+    assert image.headers.get("Content-Type", "").startswith("image/")

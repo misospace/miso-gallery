@@ -1140,11 +1140,13 @@ def recent_view():
         folder_path = os.path.dirname(rel_path_str)
         folder_url = url_for("index", subpath=folder_path) if folder_path else url_for("index")
 
+        is_video = os.path.splitext(rel_path_str)[1].lower() in VIDEO_EXTENSIONS
         images.append({
             "name": os.path.basename(rel_path_str),
             "rel_path": rel_path_str,
             "url": url_for("view", filename=rel_path_str),
             "thumb": url_for("thumb", filename=rel_path_str),
+            "media_type": "video" if is_video else "image",
             "added": date_str,
             "size": format_size(size),
             "folder_url": folder_url,
