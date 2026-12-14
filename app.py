@@ -343,6 +343,9 @@ def log_security_event(event: str, outcome: str, *, request_id: str = "", **fiel
 configure_oauth(app)
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 VIDEO_EXTENSIONS = (".gif", ".mp4", ".webm", ".mov")
+# /thumb Range-serves all of them, but a GIF still gets Content-Type image/gif.
+# <video> cannot decode that, so previews must treat GIF as an image.
+PREVIEW_VIDEO_EXTENSIONS = tuple(ext for ext in VIDEO_EXTENSIONS if ext != ".gif")
 FAVICON_URL = os.environ.get("FAVICON_URL", "").strip()
 
 PWA_THEME_COLOR = "#0d0d0d"
@@ -1140,7 +1143,7 @@ def recent_view():
         folder_path = os.path.dirname(rel_path_str)
         folder_url = url_for("index", subpath=folder_path) if folder_path else url_for("index")
 
-        is_video = os.path.splitext(rel_path_str)[1].lower() in VIDEO_EXTENSIONS
+        is_video = os.path.splitext(rel_path_str)[1].lower() in PREVIEW_VIDEO_EXTENSIONS
         images.append({
             "name": os.path.basename(rel_path_str),
             "rel_path": rel_path_str,

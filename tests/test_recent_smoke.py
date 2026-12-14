@@ -313,3 +313,22 @@ def test_recent_renders_video_preview_not_image_tag(monkeypatch, tmp_path):
     image = client.get("/thumb/cats/cat.jpg")
     assert image.status_code == 200
     assert image.headers.get("Content-Type", "").startswith("image/")
+
+
+def test_recent_renders_gif_preview_as_image_not_video(monkeypatch, tmp_path):
+    """Regression (issue #757 review): /thumb serves GIF as image/gif, which no
+    browser decodes inside <video>. GIF cards must keep the working <img>."""
+    client = _build_client(monkeypatch, tmp_path)
+    data_dir = tmp_path / "data"
+    Image.new("P", (32, 32), color=0).save(data_dir / "loop.gif", format="GIF")
+
+    html = client.get("/recent").get_data(as_text=True)
+
+    video_srcs = re.findall(r'<video[^>]*\bsrc="([^"]+)"', html)
+    img_srcs = re.findall(r'<img[^>]*\bsrc="([^"]+)"', html)
+    assert "/thumb/loop.gif" in img_srcs, "GIF card lost its image preview"
+    assert "/thumb/loop.gif" not in video_srcs, "GIF card renders an undecodable <video>"
+
+    gif = client.get("/thumb/loop.gif")
+    assert gif.status_code == 200
+    assert gif.headers.get("Content-Type", "").startswith("image/")
