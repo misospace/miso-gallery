@@ -1,4 +1,4 @@
-"""Regression tests for issues #423 and #708.
+"""Regression tests for issues #423, #708, and #729.
 
 The LLM enumeration endpoints (/api/llm/images, /api/llm/folders,
 /api/llm/recent) must search and page across more than the first
@@ -12,6 +12,13 @@ LLM_ENUMERATION_LIMIT, so a fully-enumerated gallery of 5,000-50,000 files
 reported has_more=true on the last page and machine clients looped forever.
 has_more must reflect only whether the walk stopped at its enumeration bound
 with eligible items unseen (mirroring recent_gallery_entries, issue #689).
+
+Issue #729: for galleries above LLM_ENUMERATION_LIMIT the truncated walk
+kept has_more=true on every page — including empty pages past the last
+enumerable item — so clients paging until has_more=false never terminated.
+A page starting at or beyond the enumeration window must be terminal
+(has_more=false), with an explicit ``truncated`` field telling clients the
+scan hit the cap rather than the gallery being fully enumerated.
 """
 
 import llm_api
@@ -158,4 +165,82 @@ def test_llm_images_no_false_truncation_from_trailing_ineligible(monkeypatch, tm
         m.setattr(llm_api.os, "walk", _ordered_walk(llm_api.os.walk))
         payload = client.get("/api/llm/images?limit=500", headers=auth_header()).get_json()
     assert payload["total"] == 4
+    assert payload["has_more"] is False
+
+
+def _page_until_terminal(client, path, *, max_pages=10):
+    """Page ``path`` until has_more=false; return (pages, iteration_cap_hit)."""
+    pages = []
+    page = 1
+    while page <= max_pages:
+        payload = client.get(f"{path}?limit=2&page={page}", headers=auth_header()).get_json()
+        pages.append(payload)
+        if not payload["has_more"]:
+            return pages, False
+        page += 1
+    return pages, True
+
+
+def test_llm_images_paging_terminates_above_enumeration_bound(monkeypatch, tmp_path):
+    """Issue #729: for a gallery above the enumeration bound, paging reaches a
+    terminal page (has_more=false) instead of looping on empty pages forever."""
+    client, data_dir = build_client(monkeypatch, tmp_path, extra_env={"GALLERY_SCAN_LIMIT": "5"})
+    import llm_api as live_llm
+
+    monkeypatch.setattr(live_llm, "LLM_ENUMERATION_LIMIT", 5)
+    # 3 fixtures + 5 = 8 eligible media, above the enumeration bound of 5.
+    _add_media(data_dir, [f"img_{i:03d}.png" for i in range(5)])
+
+    pages, cap_hit = _page_until_terminal(client, "/api/llm/images")
+    assert cap_hit is False, "paging never reached a terminal page"
+    # 5 enumerable items at per_page=2: pages of 2, 2, 1, then the terminal empty page.
+    assert [len(p["images"]) for p in pages] == [2, 2, 1, 0]
+    seen = [item["rel_path"] for p in pages for item in p["images"]]
+    assert len(seen) == 5 == len(set(seen))
+    # The terminal page says the scan was capped, not that the gallery is done.
+    assert pages[-1]["truncated"] is True
+    assert pages[-1]["total"] == 5
+
+
+def test_llm_recent_paging_terminates_above_enumeration_bound(monkeypatch, tmp_path):
+    client, data_dir = build_client(monkeypatch, tmp_path, extra_env={"GALLERY_SCAN_LIMIT": "5"})
+    import llm_api as live_llm
+
+    monkeypatch.setattr(live_llm, "LLM_ENUMERATION_LIMIT", 5)
+    _add_media(data_dir, [f"img_{i:03d}.png" for i in range(5)])
+
+    pages, cap_hit = _page_until_terminal(client, "/api/llm/recent")
+    assert cap_hit is False, "paging never reached a terminal page"
+    assert [len(p["images"]) for p in pages] == [2, 2, 1, 0]
+    seen = [item["rel_path"] for p in pages for item in p["images"]]
+    assert len(seen) == 5 == len(set(seen))
+    assert pages[-1]["truncated"] is True
+
+
+def test_llm_folders_paging_terminates_above_enumeration_bound(monkeypatch, tmp_path):
+    client, data_dir = build_client(monkeypatch, tmp_path, extra_env={"GALLERY_SCAN_LIMIT": "5"})
+    import llm_api as live_llm
+
+    monkeypatch.setattr(live_llm, "LLM_ENUMERATION_LIMIT", 5)
+    # conftest 'cats' plus six = 7 folders, above the enumeration bound of 5.
+    for i in range(6):
+        (data_dir / f"folder_{i:02d}").mkdir()
+
+    pages, cap_hit = _page_until_terminal(client, "/api/llm/folders")
+    assert cap_hit is False, "paging never reached a terminal page"
+    # The window holds the synthetic root plus the 5 scanned folders.
+    assert [len(p["folders"]) for p in pages] == [2, 2, 2, 0]
+    seen = [entry["rel_path"] for p in pages for entry in p["folders"]]
+    assert len(seen) == 6 == len(set(seen))
+    assert pages[-1]["truncated"] is True
+
+
+def test_llm_images_truncated_false_for_fully_enumerated_gallery(monkeypatch, tmp_path):
+    """The explicit truncated field is false when the walk enumerated the whole
+    gallery, so clients can tell 'no more pages' from 'scan hit the cap'."""
+    client, data_dir = build_client(monkeypatch, tmp_path, extra_env={"GALLERY_SCAN_LIMIT": "5"})
+    _add_media(data_dir, [f"img_{i:03d}.png" for i in range(2)])
+
+    payload = client.get("/api/llm/images?limit=500", headers=auth_header()).get_json()
+    assert payload["truncated"] is False
     assert payload["has_more"] is False
