@@ -251,10 +251,10 @@ LLM API endpoints are token-authenticated and do not require CSRF tokens. Existi
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/llm/images?q=<query>` | Recursively list/search media. `q` matches filenames or relative paths. |
+| `GET` | `/api/llm/images?q=<query>` | Recursively list/search media. `q` matches filenames or relative paths. Supports `page` and `limit` (see [Pagination](#pagination-and-the-enumeration-cap)). |
 | `GET` | `/api/llm/image/<relpath>` | Return metadata for a single image/video. |
-| `GET` | `/api/llm/recent?limit=N` | Return recent media sorted by modification time. Default `50`, max `500`. |
-| `GET` | `/api/llm/folders` | Return folder listing with relative paths and parent folders. |
+| `GET` | `/api/llm/recent?limit=N` | Return recent media sorted by modification time. Default `50`, max `500`. Supports `page`. |
+| `GET` | `/api/llm/folders` | Return folder listing with relative paths and parent folders. Supports `page` and `limit`. |
 
 Example:
 
@@ -268,6 +268,11 @@ Response shape:
 ```json
 {
   "count": 1,
+  "total": 1,
+  "page": 1,
+  "per_page": 50,
+  "has_more": false,
+  "truncated": false,
   "images": [
     {
       "name": "cat.jpg",
@@ -283,6 +288,22 @@ Response shape:
   ]
 }
 ```
+
+### Pagination and the Enumeration Cap
+
+All three listing endpoints take `page` (default `1`) and `limit` (items per
+page, default `50`, max `500`) query parameters. Every response reports
+`total`, `page`, `per_page`, `has_more`, and `truncated`.
+
+Page through a listing while `has_more` is `true`. Paging always terminates:
+the first page that starts past the last item is terminal — it comes back
+empty with `has_more=false`.
+
+The scan stops at a fixed enumeration cap (`LLM_ENUMERATION_LIMIT`, 50,000
+items). When a gallery holds more than the cap, responses carry
+`truncated=true` and `total` counts only the items the scan saw, not the
+whole gallery. Paging still ends at the terminal page described above, so
+clients never loop on empty pages past the cap.
 
 ### Write Endpoints
 
