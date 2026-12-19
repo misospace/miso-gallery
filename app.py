@@ -406,9 +406,13 @@ def favicon():
     if FAVICON_URL:
         return redirect(FAVICON_URL)
 
-    logo_path = Path(app.root_path) / "assets" / "miso-gallery-logo.png"
-    if logo_path.exists():
-        return send_from_directory(str(logo_path.parent), logo_path.name)
+    # Serve the small bundled icon; the full logo is a last resort so browsers
+    # never download >1 MB for a tab icon (issue #773).
+    assets_dir = Path(app.root_path) / "assets"
+    for name in ("favicon.ico", "miso-gallery-logo.png"):
+        path = assets_dir / name
+        if path.exists():
+            return send_from_directory(str(assets_dir), name)
 
     return ("", 204)
 
