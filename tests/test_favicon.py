@@ -1,5 +1,9 @@
 """Regression tests for issue #773: /favicon.ico serves a small default icon."""
 
+import io
+
+from PIL import Image
+
 from conftest import build_client
 
 FAVICON_MAX_BYTES = 16 * 1024
@@ -13,6 +17,8 @@ def test_favicon_serves_small_default_icon(monkeypatch, tmp_path):
     assert resp.status_code == 200
     assert resp.content_type.startswith("image/")
     assert 0 < len(resp.data) <= FAVICON_MAX_BYTES
+    with Image.open(io.BytesIO(resp.data)) as icon:
+        assert icon.format == "ICO"
 
 
 def test_favicon_never_falls_back_to_oversized_logo(monkeypatch, tmp_path):
