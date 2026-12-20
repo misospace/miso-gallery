@@ -125,6 +125,12 @@ jobs:
               docker logs gallery || true
               exit 1
             fi
+            # Tab icon must stay small; PWA icons keep their existing checks (issue #773).
+            if [ "$path" = "/favicon.ico" ] && [ "$body_size" -gt 16384 ]; then
+              echo "::error::Asset endpoint ${path} returned ${body_size} bytes (expected <= 16384)"
+              docker logs gallery || true
+              exit 1
+            fi
             echo "OK: ${path} -> ${status}, ${content_type}, ${body_size} bytes"
             rm -f "$response_file"
           done

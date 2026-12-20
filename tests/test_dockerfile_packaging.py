@@ -177,8 +177,8 @@ def test_dockerfile_packages_assets():
 
 
 def test_assets_present_in_repo():
-    """Tracked PNG assets must exist in the repo for the image to serve them."""
-    for name in ("icon-192.png", "icon-512.png", "miso-gallery-logo.png"):
+    """Tracked static assets must exist in the repo for the image to serve them."""
+    for name in ("icon-192.png", "icon-512.png", "miso-gallery-logo.png", "favicon.ico"):
         asset = Path("assets") / name
         assert asset.exists(), f"assets/{name} is missing"
 # Regression guard for issue #502 (assets excluded from the Docker build

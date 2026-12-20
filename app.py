@@ -406,9 +406,11 @@ def favicon():
     if FAVICON_URL:
         return redirect(FAVICON_URL)
 
-    logo_path = Path(app.root_path) / "assets" / "miso-gallery-logo.png"
-    if logo_path.exists():
-        return send_from_directory(str(logo_path.parent), logo_path.name)
+    # Serve only the small bundled icon; never fall back to the oversized logo (issue #773).
+    assets_dir = Path(app.root_path) / "assets"
+    icon_path = assets_dir / "favicon.ico"
+    if icon_path.exists():
+        return send_from_directory(str(assets_dir), icon_path.name)
 
     return ("", 204)
 
