@@ -244,10 +244,11 @@ def run_thumbnail_integrity_check(limit: int | None = None) -> dict[str, int]:
         if app.is_excluded_gallery_path(item):
             continue
 
-        rel_posix = item.relative_to(app.DATA_FOLDER).as_posix()
-        stats["checked"] += 1
-        if stats["checked"] > effective_limit:
+        # Issue #775: an over-limit candidate must not be counted as checked.
+        if stats["checked"] >= effective_limit:
             break
+        stats["checked"] += 1
+        rel_posix = item.relative_to(app.DATA_FOLDER).as_posix()
 
         try:
             cached_name = thumbnail_filename(rel_posix, item)
