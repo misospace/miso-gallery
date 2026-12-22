@@ -8,9 +8,17 @@ the tag revision pinned. The licensing doc must inventory the bundled runtime
 dependencies. The workflows are parsed with a tiny line-based scanner so the
 tests stay free of new dependencies, matching
 ``test_build_workflow_concurrency``.
+
+The Release workflow must also keep ``latest`` pointing at the newest release
+(issue #771): a manual rebuild of a historical tag publishes only that
+version's tag. The tag-computation script is extracted from the workflow and
+executed under both event names to prove the two paths stay distinct.
 """
 
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).parents[1]
@@ -81,6 +89,61 @@ def test_release_workflow_pins_license_and_revision_labels():
         "org.opencontainers.image.revision=${{ needs.resolve-release.outputs.sha }}"
         in text
     )
+
+
+def _run_block(workflow_text, job_name, step_name):
+    """Return the shell body of a named step inside a top-level job block."""
+    lines = _job_block(workflow_text, job_name)
+    header = f"      - name: {step_name}"
+    assert header in lines, f"step {step_name!r} is missing from the {job_name} job"
+    start = lines.index(header)
+    run_line = next(
+        i for i in range(start + 1, len(lines)) if lines[i].strip() == "run: |"
+    )
+    script = []
+    for line in lines[run_line + 1:]:
+        if not line.strip():
+            script.append("")
+        elif not line.startswith(" " * 10):
+            break
+        else:
+            script.append(line[10:])
+    return "\n".join(script)
+
+
+def _published_image_tags(event_name):
+    text = (REPO / ".github" / "workflows" / "release.yaml").read_text()
+    script = _run_block(text, "merge", "Compute published image tags")
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / "github_output"
+        output.write_text("")
+        env = {
+            **os.environ,
+            "GITHUB_EVENT_NAME": event_name,
+            "GITHUB_OUTPUT": str(output),
+            "VERSION": "9.9.9",
+        }
+        subprocess.run(["bash", "-c", script], env=env, check=True)
+        return output.read_text()
+
+
+def test_published_release_moves_latest_tag():
+    tags = _published_image_tags("release")
+    assert "type=raw,value=9.9.9" in tags
+    assert "type=raw,value=latest" in tags
+
+
+def test_manual_rebuild_keeps_latest_tag_untouched():
+    tags = _published_image_tags("workflow_dispatch")
+    assert "type=raw,value=9.9.9" in tags
+    assert "latest" not in tags
+
+
+def test_release_metadata_uses_event_guarded_tag_list():
+    text = (REPO / ".github" / "workflows" / "release.yaml").read_text()
+    body = "\n".join(_job_block(text, "merge"))
+    assert "tags: ${{ steps.release-tags.outputs.tags }}" in body
+    assert body.count("type=raw,value=latest") == 1
 
 
 def _requirement_names():

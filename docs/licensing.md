@@ -17,6 +17,7 @@ This table inventories the components that ship in the supported Docker image. L
 | Application source: Python modules and `templates/` | Repository root, `/app` in the image | AGPL-3.0-only | Root `LICENSE` file |
 | Web assets: `assets/*.js`, `templates/service-worker.js` | Copied into the image | AGPL-3.0-only | Project code |
 | Icons and logo: `assets/*.png` | Copied into the image | See open question 1 | The maintainer states these were rendered with ComfyUI (PR #712). The underlying model and workflow provenance is not confirmed. |
+| Tab icon: `assets/favicon.ico` | Copied into the image | See open question 1 | Derived from `assets/icon-192.png` (pixel-identical downscale to 16/32/48 px), so it carries the same provenance question. |
 | Historical license text: `LICENSES/GPL-3.0.txt` | `/usr/share/doc/miso-gallery/LICENSES/` in the image | GPL-3.0 text, preserved | Prior license declaration, not the current license |
 | Container base image | `python:3.15-slim` | Debian and CPython under their own free licenses | The image redistributes the base layers, so the base-image notices travel with it |
 | Runtime Python dependencies | Installed from `requirements.txt` | Permissive (listed below) | Top-level: Flask (BSD-3-Clause), Werkzeug (BSD-3-Clause), gunicorn (MIT), Pillow (MIT-CMU), Authlib (BSD-3-Clause), requests (Apache-2.0), redis (MIT), cryptography (Apache-2.0 OR BSD-3-Clause), pip (MIT, tooling pin) |
@@ -30,7 +31,7 @@ At the time of the issue #713 review, every runtime dependency declared a permis
 
 These questions need a maintainer or legal decision. This repository does not assume an answer.
 
-1. Logo and icon provenance: which model or workflow produced `assets/miso-gallery-logo.png`, `assets/icon-192.png`, and `assets/icon-512.png`? Do the outputs embed third-party model or workflow assets that carry their own terms? The only statement on record is "rendered with ComfyUI" in PR #712.
+1. Logo and icon provenance: which model or workflow produced `assets/miso-gallery-logo.png`, `assets/icon-192.png`, and `assets/icon-512.png`? Do the outputs embed third-party model or workflow assets that carry their own terms? The only statement on record is "rendered with ComfyUI" in PR #712. `assets/favicon.ico` (PR #780) is a pixel-identical downscale of `assets/icon-192.png`, so it inherits the same question.
 2. Scope of historical grants: the pre-migration README declared MIT. Earlier valid grants remain in force, but this repository does not resolve their exact scope: which artifacts and which recipients they cover.
 
 ## Verifying a published artifact

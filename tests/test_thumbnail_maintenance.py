@@ -2,6 +2,7 @@ import os
 import re
 import sys
 
+import pytest
 from PIL import Image
 
 import thumbnails
@@ -75,6 +76,44 @@ def test_integrity_check_skips_symlinked_images(monkeypatch, tmp_path):
     # The symlink itself and its target are untouched
     assert link.is_symlink()
     assert external.exists()
+
+
+def test_integrity_check_checked_count_never_exceeds_limit(monkeypatch, tmp_path):
+    """Issue #775: with more candidates than the limit, ``checked`` must
+    report exactly the limit. Pre-fix the counter incremented before the
+    limit check, so an over-limit candidate inflated the count to limit+1."""
+    client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none")
+    app_module = sys.modules["app"]
+
+    # Bootstrap provides sample.png, copy.png, cats/cat.jpg; add two more
+    # so five candidates compete for a limit of two.
+    img = Image.new("RGB", (64, 64), color="green")
+    img.save(data_dir / "extra1.png")
+    img.save(data_dir / "extra2.png")
+
+    stats = app_module.run_thumbnail_integrity_check(limit=2)
+
+    assert stats["checked"] == 2
+
+
+@pytest.mark.parametrize("limit,expected", [(5, 5), (10, 5)])
+def test_integrity_check_checked_count_at_or_below_candidate_count(
+    monkeypatch, tmp_path, limit, expected
+):
+    """Issue #775 boundary cases: a limit equal to the candidate count must
+    count every file, and a limit larger than the candidate count must stop
+    at the candidate count."""
+    client, data_dir = build_client(monkeypatch, tmp_path, auth_type="none")
+    app_module = sys.modules["app"]
+
+    # Bootstrap provides sample.png, copy.png, cats/cat.jpg; add two more.
+    img = Image.new("RGB", (64, 64), color="green")
+    img.save(data_dir / "extra1.png")
+    img.save(data_dir / "extra2.png")
+
+    stats = app_module.run_thumbnail_integrity_check(limit=limit)
+
+    assert stats["checked"] == expected
 
 
 def test_batch_remove_thumbnails_skips_symlinks(monkeypatch, tmp_path):

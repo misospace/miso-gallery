@@ -61,7 +61,7 @@ jobs:
       - name: Generate bot token
         if: github.event_name != 'issue_comment' || steps.prctx.outputs.eligible == 'true'
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.BOT_CLIENT_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
@@ -69,14 +69,13 @@ jobs:
       - name: Review PR
         if: github.event_name == 'pull_request' || (github.event_name == 'issue_comment' && steps.prctx.outputs.eligible == 'true')
         id: review
-        uses: misospace/pr-reviewer-action@7a1a4d8e61f3c18687696919d55b6369794a6f1f # v3.11.2
+        uses: misospace/pr-reviewer-action@c9f4c6b32eed0f27508265eb4533bf3484bec2b0 # v4.0.1
         env:
           PR_REVIEWER_GATE_HEAD_SHA: ${{ steps.prctx.outputs.head_sha }}
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           pr-number: ${{ github.event.pull_request.number || github.event.issue.number }}
           ai-anthropic-effort-support: 'true'
-          ai-specialist-anthropic-effort-support: 'true'
           ai-base-url: ${{ vars.LITELLM_URL }}
           ai-extra-headers: |
             x-litellm-session-id: prreview-${{ github.run_id }}-${{ github.run_attempt }}
@@ -93,19 +92,10 @@ jobs:
           ai-fallback-model: ${{ vars.FALLBACK_MODEL }}
           fallback-model-context-tokens: ${{ vars.FALLBACK_CONTEXT_TOKENS }}
           ai-fallback-api-key: ${{ secrets.LITELLM_API_KEY }}
-          review-routing-mode: auto
           repository-skills: "true"
           review-verbosity: concise
-          ai-smart-base-url: ${{ vars.LITELLM_URL }}
-          ai-smart-api-format: ${{ vars.SMART_FORMAT }}
-          ai-smart-model: ${{ vars.SMART_MODEL }}
-          ai-smart-reasoning-effort: ${{ vars.SMART_REASONING_EFFORT }}
-          smart-model-context-tokens: ${{ vars.SMART_CONTEXT_TOKENS }}
-          ai-smart-api-key: ${{ secrets.LITELLM_API_KEY }}
           ci-timeout-sec: "600"
           tool-allowed-gh-api-repos: "*"
-          claim-falsification: "true"
           equivalent-paths: "true"
-          requirement-trace: "false"
           publish-mode: review_verdict
           allow-approve: "true"

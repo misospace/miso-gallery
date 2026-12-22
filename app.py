@@ -406,9 +406,11 @@ def favicon():
     if FAVICON_URL:
         return redirect(FAVICON_URL)
 
-    logo_path = Path(app.root_path) / "assets" / "miso-gallery-logo.png"
-    if logo_path.exists():
-        return send_from_directory(str(logo_path.parent), logo_path.name)
+    # Serve only the small bundled icon; never fall back to the oversized logo (issue #773).
+    assets_dir = Path(app.root_path) / "assets"
+    icon_path = assets_dir / "favicon.ico"
+    if icon_path.exists():
+        return send_from_directory(str(assets_dir), icon_path.name)
 
     return ("", 204)
 
@@ -483,8 +485,15 @@ def index(subpath: str = ""):
     items = []
     stats = {"folders": 0, "images": 0}
 
+    # Root category filter (Issue #51) applies during the scan, before the cap, so matches beyond it are found (Issue #756).
+    searching = bool(search_query) and not safe_subpath
+
     has_more = False
     for item in sorted(folder_path.iterdir(), key=lambda p: p.name.lower()):
+        # Search matches folder names only (Issue #51), so non-matching entries skip the per-entry stats below.
+        if searching and search_query not in item.name.lower():
+            continue
+
         # Skip symlinks to prevent filesystem traversal outside the data root,
         # and use the same hidden-segment exclusion as iter_gallery_items() so
         # dotfiles / dot-folders (e.g. `.git/HEAD`, `.DS_Store`) cannot surface
@@ -501,11 +510,12 @@ def index(subpath: str = ""):
         rel_path = rel_path.replace("\\", "/")
 
         suffix = item.suffix.lower()
-        if not is_item_dir and suffix not in IMAGE_EXTENSIONS and suffix not in VIDEO_EXTENSIONS:
-            continue
-
         item_stat = None
         if not is_item_dir:
+            # Ineligible entries (non-media; media under folders-only search,
+            # Issue #51) must skip before the cap check (issue #762).
+            if searching or (suffix not in IMAGE_EXTENSIONS and suffix not in VIDEO_EXTENSIONS):
+                continue
             try:
                 item_stat = item.stat()
             except OSError:
@@ -554,13 +564,9 @@ def index(subpath: str = ""):
     except (ValueError, OSError):
         upload_dir_rel = ""
 
-    # Apply category search filter (root only).
-    # Issue #51 expects folder/category name substring matching.
-    if search_query and not safe_subpath:
-        items = [i for i in items if i.get("is_dir") and search_query in i["name"].lower()]
-        stats["folders"] = sum(1 for i in items if i.get("is_dir"))
-        stats["images"] = sum(1 for i in items if not i.get("is_dir"))
-
+    # Detect scan truncation (Issue #349). The loop breaks with has_more=True
+    # only when an eligible item is dropped past the cap, and a loop that runs
+    # to exhaustion left fewer items than the cap, so has_more alone is exact.
     scan_truncated = has_more
     scan_limit = GALLERY_SCAN_LIMIT
 

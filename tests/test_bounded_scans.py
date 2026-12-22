@@ -6,6 +6,8 @@ and return has_more when the scan was truncated.
 
 from __future__ import annotations
 
+import pathlib
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -999,4 +1001,159 @@ class TestRecentBoundedScan:
         assert newest_pos != -1
         assert newest_pos < first_card_pos + 2000, (
             "newest file should appear near the top of /recent"
+        )
+
+
+class TestRootSearchBeforeListingCap:
+    """Root category search must be applied during the scan, before the cap (issue #756).
+
+    The old post-loop filter only saw the capped prefix, so a matching folder
+    sorting beyond GALLERY_SCAN_LIMIT was never found (regression of the
+    folder-name search from issue #51). Rendered results still respect the cap.
+    """
+
+    @staticmethod
+    def _client(tmp_path, monkeypatch, limit: str = "2"):
+        from conftest import build_client
+
+        client, data_dir = build_client(
+            monkeypatch,
+            tmp_path,
+            auth_type="none",
+            extra_env={"GALLERY_SCAN_LIMIT": limit},
+        )
+        # Wipe the default fixture files (sample.png, copy.png, cats/) so we
+        # control the root layout; keep .thumb_cache.
+        for f in data_dir.iterdir():
+            if f.name == ".thumb_cache":
+                continue
+            if f.is_dir():
+                shutil.rmtree(f)
+            else:
+                f.unlink()
+        return client, data_dir
+
+    def test_search_finds_match_beyond_listing_cap(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("a-first", "b-second", "z-target"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/?q=z-target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/z-target"' in text
+        # a-first and b-second filled the old capped window before the match.
+        assert 'href="/a-first"' not in text
+
+    def test_search_is_case_insensitive_and_folders_only(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        (data_dir / "zoo").mkdir()
+        (data_dir / "zoo.png").write_bytes(b"\x00")
+
+        resp = client.get("/?q=ZOO")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/zoo"' in text
+        assert "zoo.png" not in text
+
+    def test_search_results_respect_listing_cap(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("target-1", "target-2", "target-3"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert text.count('class="folder-card"') == 2
+        assert 'href="/target-3"' not in text
+        assert "Gallery scan limit reached" in text
+
+    def test_search_at_exact_cap_does_not_flag_truncation(self, tmp_path, monkeypatch):
+        """A search that matches exactly the cap shows every match, so no truncation banner."""
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("target-1", "target-2"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/target-1"' in text
+        assert 'href="/target-2"' in text
+        assert "Gallery scan limit reached" not in text
+
+    def test_search_at_exact_cap_ignores_media_past_cap(self, tmp_path, monkeypatch):
+        """Folders-only search: matching media at the cap is ineligible and must not flag truncation (#762)."""
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        (data_dir / "target-1").mkdir()
+        (data_dir / "target-2").mkdir()
+        (data_dir / "target-3.png").write_bytes(b"\x00")
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/target-1"' in text
+        assert 'href="/target-2"' in text
+        assert "target-3.png" not in text
+        assert "Gallery scan limit reached" not in text
+
+    def test_unfiltered_root_browsing_still_respects_cap(self, tmp_path, monkeypatch):
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for name in ("alpha", "beta", "gamma"):
+            (data_dir / name).mkdir()
+
+        resp = client.get("/")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/alpha"' in text
+        assert 'href="/beta"' in text
+        assert 'href="/gamma"' not in text
+        assert "Gallery scan limit reached" in text
+
+    def test_search_excludes_symlinks_and_hidden_paths(self, tmp_path, monkeypatch):
+        """Name matching must not bypass the symlink / hidden-path exclusions."""
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (data_dir / "target").mkdir()
+        (data_dir / ".target-hidden").mkdir()
+        (data_dir / "target-link").symlink_to(outside)
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        text = resp.data.decode()
+        assert 'href="/target"' in text
+        assert "target-link" not in text
+        assert "target-hidden" not in text
+
+    def test_search_does_not_stat_non_matching_entries(self, tmp_path, monkeypatch):
+        """Search matches on the name, so only matching entries are stat'ed.
+
+        Stat'ing every root entry made a filtered request cost O(N) syscalls on
+        a large gallery; the scan must not stat entries that cannot match.
+        """
+        client, data_dir = self._client(tmp_path, monkeypatch)
+        for i in range(40):
+            (data_dir / f"other-{i:02d}").mkdir()
+        (data_dir / "target").mkdir()
+
+        calls = {"n": 0}
+        original_is_symlink = pathlib.Path.is_symlink
+        original_is_dir = pathlib.Path.is_dir
+
+        def counting_is_symlink(self):
+            calls["n"] += 1
+            return original_is_symlink(self)
+
+        def counting_is_dir(self):
+            calls["n"] += 1
+            return original_is_dir(self)
+
+        monkeypatch.setattr(pathlib.Path, "is_symlink", counting_is_symlink)
+        monkeypatch.setattr(pathlib.Path, "is_dir", counting_is_dir)
+
+        resp = client.get("/?q=target")
+        assert resp.status_code == 200
+        assert 'href="/target"' in resp.data.decode()
+        assert calls["n"] <= 8, (
+            f"search stat'ed {calls['n']} paths for a single match among 41 entries"
         )

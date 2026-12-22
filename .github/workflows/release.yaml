@@ -199,14 +199,29 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Compute published image tags
+        id: release-tags
+        env:
+          VERSION: ${{ needs.resolve-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          # `latest` moves only on a published release; rebuilds must not repoint it (issue #771).
+          TAGS="type=raw,value=${VERSION}"
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            TAGS="${TAGS}"$'\n'"type=raw,value=latest"
+          fi
+          {
+            echo "tags<<RELEASE_TAGS"
+            printf '%s\n' "$TAGS"
+            echo "RELEASE_TAGS"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Extract metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
-          tags: |-
-            type=raw,value=${{ needs.resolve-release.outputs.version }}
-            type=raw,value=latest
+          tags: ${{ steps.release-tags.outputs.tags }}
 
       - name: Create manifest list and push
         working-directory: ${{ runner.temp }}/digests

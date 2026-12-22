@@ -129,6 +129,21 @@ def _page_images(app_module, paginated) -> list[dict[str, object]]:
     return images
 
 
+def _page_has_more(has_more: bool, scan_truncated: bool, page: int, per_page: int, total: int) -> bool:
+    """Merge in-window paging with scan truncation into a terminal ``has_more``.
+
+    ``has_more`` comes from ``_paginate``: more items remain inside the
+    collected window. ``scan_truncated`` says the walk stopped at the
+    enumeration cap with eligible items unseen (#708), so while the requested
+    page still starts inside the window ``has_more`` stays true. A page
+    starting at or beyond the window is the terminal page — empty past the
+    cap — and reports ``has_more=false`` so clients stop paging (#729); the
+    ``truncated`` response field says the scan was capped rather than the
+    gallery fully enumerated.
+    """
+    return has_more or (scan_truncated and (page - 1) * per_page < total)
+
+
 def _app():
     """Return the live ``app`` module.
 
@@ -177,8 +192,8 @@ def register_llm_routes(app, log_security_event) -> None:
                 continue
             filtered.append(item)
         paginated, total, pg, pp, has_more = app_module._paginate(filtered, page=page, per_page=per_page)
-        # A truncated walk left media unseen, so more exist even past the last page (#708).
-        has_more = has_more or scan_truncated
+        # Truncated scans keep has_more true inside the window (#708); pages starting past it are terminal (#729).
+        has_more = _page_has_more(has_more, scan_truncated, pg, pp, total)
         images = _page_images(app_module, paginated)
         return {
             "images": images,
@@ -187,6 +202,7 @@ def register_llm_routes(app, log_security_event) -> None:
             "page": pg,
             "per_page": pp,
             "has_more": has_more,
+            "truncated": scan_truncated,
         }
 
     @app.route("/api/llm/image/<path:relpath>")
@@ -232,8 +248,8 @@ def register_llm_routes(app, log_security_event) -> None:
             all_media.append((mtime, item))
         all_media.sort(key=lambda entry: entry[0], reverse=True)
         paginated, total, pg, pp, has_more = app_module._paginate(all_media, page=page, per_page=per_page)
-        # A truncated walk left media unseen, so more exist even past the last page (#708).
-        has_more = has_more or scan_truncated
+        # Truncated scans keep has_more true inside the window (#708); pages starting past it are terminal (#729).
+        has_more = _page_has_more(has_more, scan_truncated, pg, pp, total)
         images = _page_images(app_module, [item for _mtime, item in paginated])
         return {
             "images": images,
@@ -242,6 +258,7 @@ def register_llm_routes(app, log_security_event) -> None:
             "page": pg,
             "per_page": pp,
             "has_more": has_more,
+            "truncated": scan_truncated,
             "skipped_count": skipped,
         }
 
@@ -274,8 +291,8 @@ def register_llm_routes(app, log_security_event) -> None:
         paginated, total, pg, pp, has_more = app_module._paginate(all_folders, page=page, per_page=per_page)
         # total excludes the synthetic root so it matches has_more's math (issue #480).
         visible_count = len(all_folders) - 1
-        # A truncated walk left folders unseen, so more exist even past the last page (#708).
-        has_more = has_more or scan_truncated
+        # Truncated scans keep has_more true inside the window (#708); pages starting past it are terminal (#729).
+        has_more = _page_has_more(has_more, scan_truncated, pg, pp, total)
         return {
             "folders": paginated,
             "count": len(paginated),
@@ -283,6 +300,7 @@ def register_llm_routes(app, log_security_event) -> None:
             "page": pg,
             "per_page": pp,
             "has_more": has_more,
+            "truncated": scan_truncated,
         }
 
     @app.route("/api/llm/tags", methods=["POST"])

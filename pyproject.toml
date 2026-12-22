@@ -15,15 +15,15 @@ dependencies = [
     "requests>=2.34.2,<3",
     "Werkzeug>=3.1.9,<4",
     "gunicorn>=27.0.1,<28",
-    "Authlib>=1.9.11,<2",
-    "redis>=8.2.0,<9",
+    "Authlib>=1.9.12,<2",
+    "redis>=8.2.1,<9",
     "cryptography>=51.0.1",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=9.2.0,<10",
-    "ruff>=0.17.7,<1",
+    "ruff>=0.17.8,<1",
     "coverage>=7.18.0,<8",
 ]
 

@@ -21,7 +21,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: '3.15'
           cache: 'pip'
 
       - name: Install dependencies
@@ -122,6 +122,12 @@ jobs:
             esac
             if [ "$body_size" -le 0 ]; then
               echo "::error::Asset endpoint ${path} returned an empty body (expected non-empty)"
+              docker logs gallery || true
+              exit 1
+            fi
+            # Tab icon must stay small; PWA icons keep their existing checks (issue #773).
+            if [ "$path" = "/favicon.ico" ] && [ "$body_size" -gt 16384 ]; then
+              echo "::error::Asset endpoint ${path} returned ${body_size} bytes (expected <= 16384)"
               docker logs gallery || true
               exit 1
             fi
