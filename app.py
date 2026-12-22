@@ -509,10 +509,26 @@ def index(subpath: str = ""):
         rel_path = f"{safe_subpath}/{item.name}".lstrip("/") if safe_subpath else item.name
         rel_path = rel_path.replace("\\", "/")
 
+        suffix = item.suffix.lower()
+        item_stat = None
+        if not is_item_dir:
+            # Ineligible entries (non-media; media under folders-only search,
+            # Issue #51) must skip before the cap check (issue #762).
+            if searching or (suffix not in IMAGE_EXTENSIONS and suffix not in VIDEO_EXTENSIONS):
+                continue
+            try:
+                item_stat = item.stat()
+            except OSError:
+                # Vanished between iterdir() and stat() — drop the item (issue #668).
+                continue
+
+        # Scan limit (Issue #386): truncation means an eligible item is actually
+        # dropped past the cap — a folder ending exactly at the cap is complete (issue #762).
+        if len(items) >= GALLERY_SCAN_LIMIT:
+            has_more = True
+            break
+
         if is_item_dir:
-            if searching and len(items) >= GALLERY_SCAN_LIMIT:
-                has_more = True
-                break
             stats["folders"] += 1
             cover_rel_path = folder_cover_rel_path(rel_path)
             items.append(
@@ -524,17 +540,9 @@ def index(subpath: str = ""):
                     "is_dir": True,
                 }
             )
-        elif item.suffix.lower() in IMAGE_EXTENSIONS or item.suffix.lower() in VIDEO_EXTENSIONS:
-            # Search is folders-only (Issue #51).
-            if searching:
-                continue
-            try:
-                item_stat = item.stat()
-            except OSError:
-                # Vanished between iterdir() and stat() — drop the item (issue #668).
-                continue
+        else:
             stats["images"] += 1
-            is_video = item.suffix.lower() in PREVIEW_VIDEO_EXTENSIONS
+            is_video = suffix in PREVIEW_VIDEO_EXTENSIONS
             items.append(
                 {
                     "name": item.name,
@@ -549,11 +557,6 @@ def index(subpath: str = ""):
                 }
             )
 
-        # Apply scan limit to unfiltered browsing (Issue #386).
-        if not searching and len(items) >= GALLERY_SCAN_LIMIT:
-            has_more = True
-            break
-
     # Location uploads land in, when it is inside the gallery root so the
     # upload button can deep-link there (issue #485).
     try:
@@ -562,9 +565,8 @@ def index(subpath: str = ""):
         upload_dir_rel = ""
 
     # Detect scan truncation (Issue #349). The loop breaks with has_more=True
-    # on every truncation path — the search cap, and the browse cap below it —
-    # and a loop that runs to exhaustion left fewer items than the cap, so
-    # has_more alone is exact.
+    # only when an eligible item is dropped past the cap, and a loop that runs
+    # to exhaustion left fewer items than the cap, so has_more alone is exact.
     scan_truncated = has_more
     scan_limit = GALLERY_SCAN_LIMIT
 
