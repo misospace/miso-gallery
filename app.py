@@ -509,10 +509,26 @@ def index(subpath: str = ""):
         rel_path = f"{safe_subpath}/{item.name}".lstrip("/") if safe_subpath else item.name
         rel_path = rel_path.replace("\\", "/")
 
+        suffix = item.suffix.lower()
+        item_stat = None
+        if not is_item_dir:
+            # Ineligible entries (non-media; media under folders-only search,
+            # Issue #51) must skip before the cap check (issue #762).
+            if searching or (suffix not in IMAGE_EXTENSIONS and suffix not in VIDEO_EXTENSIONS):
+                continue
+            try:
+                item_stat = item.stat()
+            except OSError:
+                # Vanished between iterdir() and stat() — drop the item (issue #668).
+                continue
+
+        # Scan limit (Issue #386): truncation means an eligible item is actually
+        # dropped past the cap — a folder ending exactly at the cap is complete (issue #762).
+        if len(items) >= GALLERY_SCAN_LIMIT:
+            has_more = True
+            break
+
         if is_item_dir:
-            if searching and len(items) >= GALLERY_SCAN_LIMIT:
-                has_more = True
-                break
             stats["folders"] += 1
             cover_rel_path = folder_cover_rel_path(rel_path)
             items.append(
@@ -524,17 +540,9 @@ def index(subpath: str = ""):
                     "is_dir": True,
                 }
             )
-        elif item.suffix.lower() in IMAGE_EXTENSIONS or item.suffix.lower() in VIDEO_EXTENSIONS:
-            # Search is folders-only (Issue #51).
-            if searching:
-                continue
-            try:
-                item_stat = item.stat()
-            except OSError:
-                # Vanished between iterdir() and stat() — drop the item (issue #668).
-                continue
+        else:
             stats["images"] += 1
-            is_video = item.suffix.lower() in PREVIEW_VIDEO_EXTENSIONS
+            is_video = suffix in PREVIEW_VIDEO_EXTENSIONS
             items.append(
                 {
                     "name": item.name,
@@ -549,11 +557,6 @@ def index(subpath: str = ""):
                 }
             )
 
-        # Apply scan limit to unfiltered browsing (Issue #386).
-        if not searching and len(items) >= GALLERY_SCAN_LIMIT:
-            has_more = True
-            break
-
     # Location uploads land in, when it is inside the gallery root so the
     # upload button can deep-link there (issue #485).
     try:
@@ -562,9 +565,8 @@ def index(subpath: str = ""):
         upload_dir_rel = ""
 
     # Detect scan truncation (Issue #349). The loop breaks with has_more=True
-    # on every truncation path — the search cap, and the browse cap below it —
-    # and a loop that runs to exhaustion left fewer items than the cap, so
-    # has_more alone is exact.
+    # only when an eligible item is dropped past the cap, and a loop that runs
+    # to exhaustion left fewer items than the cap, so has_more alone is exact.
     scan_truncated = has_more
     scan_limit = GALLERY_SCAN_LIMIT
 
@@ -787,6 +789,27 @@ def delete(filename: str):
     return redirect(url_for("index", subpath=folder if folder else ""))
 
 
+def _safe_bulk_folder(rel_path: str, stage: str) -> tuple[str, Path] | None:
+    """Validate one bulk-delete folder selection; None means denied (and logged).
+
+    Shared by the bulk-delete preflight and delete loops, which must apply
+    exactly the same checks in the same order: ``sanitize_path`` rejects
+    traversal shapes and null bytes (issues #649, #654), and the gallery-root
+    guard keeps DATA_FOLDER itself out of its own trash (issue #662) —
+    ``move_to_trash(DATA_FOLDER, DATA_FOLDER)`` falls back to copytree +
+    rmtree, which copies the gallery into its own trash directory.
+    """
+    if not sanitize_path(rel_path):
+        log_security_event("bulk_delete", "denied", reason="invalid_path", stage=stage, rel_path=rel_path)
+        return None
+    safe_rel_path = sanitize_rel_path(rel_path)
+    folder_path = DATA_FOLDER / safe_rel_path
+    if is_gallery_root_path(folder_path):
+        log_security_event("bulk_delete", "denied", reason="gallery_root", stage=stage, rel_path=safe_rel_path)
+        return None
+    return safe_rel_path, folder_path
+
+
 @app.route("/bulk-delete", methods=["POST"])
 @require_auth
 @rate_limit(max_requests=20, window=60)
@@ -812,19 +835,13 @@ def bulk_delete():
 
     # Guard: preflight folder size estimation (issue #199)
     for rel_path in selected_folders:
-        if not sanitize_path(rel_path):
-            log_security_event("bulk_delete", "denied", reason="invalid_path", stage="preflight", rel_path=rel_path)
+        selection = _safe_bulk_folder(rel_path, "preflight")
+        if selection is None:
             continue
-        safe_rel_path = sanitize_rel_path(rel_path)
-        folder_path = DATA_FOLDER / safe_rel_path
-        # Guard: never move DATA_FOLDER itself into its own trash (issue #662).
-        # move_to_trash(DATA_FOLDER, DATA_FOLDER) falls back to copytree +
-        # rmtree, which copies the gallery into its own trash directory.
-        # Evaluated before dir_size() so a gallery-root entry cannot trigger a
-        # full-gallery size scan (and a bogus "folder too large" 422).
-        if is_gallery_root_path(folder_path):
-            log_security_event("bulk_delete", "denied", reason="gallery_root", stage="preflight", rel_path=safe_rel_path)
-            continue
+        safe_rel_path, folder_path = selection
+        # Size estimation runs after the gallery-root guard so a gallery-root
+        # entry cannot trigger a full-gallery size scan (and a bogus
+        # "folder too large" 422).
         if folder_path.exists() and folder_path.is_dir():
             size = dir_size(folder_path)
             if size > BULK_DELETE_FOLDER_SIZE_CAP:
@@ -848,17 +865,10 @@ def bulk_delete():
 
     # Delete selected folders
     for rel_path in selected_folders:
-        if not sanitize_path(rel_path):
-            log_security_event("bulk_delete", "denied", reason="invalid_path", stage="delete_folders", rel_path=rel_path)
+        selection = _safe_bulk_folder(rel_path, "delete_folders")
+        if selection is None:
             continue
-        safe_rel_path = sanitize_rel_path(rel_path)
-        folder_path = DATA_FOLDER / safe_rel_path
-        # Guard: never move DATA_FOLDER itself into its own trash (issue #662).
-        # Same check as in the preflight loop: the entry is skipped, the
-        # request continues with the remaining selections.
-        if is_gallery_root_path(folder_path):
-            log_security_event("bulk_delete", "denied", reason="gallery_root", stage="delete_folders", rel_path=safe_rel_path)
-            continue
+        safe_rel_path, folder_path = selection
         if folder_path.exists() and folder_path.is_dir() and move_to_trash(folder_path, DATA_FOLDER):
             moved_folders += 1
             purged_thumbnails.append(safe_rel_path)
