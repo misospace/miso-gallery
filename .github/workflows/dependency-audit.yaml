@@ -29,11 +29,15 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt pip-audit
 
+      # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow ImageMath divide/modulo
+      # overflow. No fixed release exists (upstream fix merged but unreleased),
+      # and this app never calls ImageMath. Remove both ignores once a fixed
+      # Pillow version is out.
       - name: Audit requirements.txt
-        run: pip-audit -r requirements.txt --format=json > ${{ runner.temp }}/pip-audit-reqs.json
+        run: pip-audit -r requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9 --format=json > ${{ runner.temp }}/pip-audit-reqs.json
 
       - name: Audit installed environment
-        run: pip-audit --format=json > ${{ runner.temp }}/pip-audit-env.json
+        run: pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9 --format=json > ${{ runner.temp }}/pip-audit-env.json
 
       - name: Upload audit results
         if: always()
