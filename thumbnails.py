@@ -27,8 +27,6 @@ _UMASK = os.umask(0o077)
 os.umask(_UMASK)
 _INSTALLED_CACHE_MODE = _installed_cache_mode(_UMASK)
 
-AUTO_FOLDER_COVERS_ENABLED = False
-FOLDER_COVER_CACHE_TTL = 3600
 _FOLDER_COVER_CACHE: OrderedDict[str, tuple[float, str | None]] = OrderedDict()
 _FOLDER_COVER_MAX_SIZE = 1024
 

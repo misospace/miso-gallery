@@ -302,11 +302,6 @@ if (os.environ.get("WEBHOOK_ENABLED", "").strip().lower() == "true"
     )
 
 
-def _request_id() -> str:
-    """Generate a short unique request ID for audit logging."""
-    return secrets.token_hex(8)
-
-
 def log_security_event(event: str, outcome: str, *, request_id: str = "", **fields: object) -> None:
     """Emit a structured log line for security/access events.
 
@@ -315,7 +310,7 @@ def log_security_event(event: str, outcome: str, *, request_id: str = "", **fiel
 
     try:
         if not request_id:
-            request_id = _request_id()
+            request_id = secrets.token_hex(8)
         payload: dict[str, object] = {
             "event": event,
             "outcome": outcome,
@@ -564,12 +559,6 @@ def index(subpath: str = ""):
     except (ValueError, OSError):
         upload_dir_rel = ""
 
-    # Detect scan truncation (Issue #349). The loop breaks with has_more=True
-    # only when an eligible item is dropped past the cap, and a loop that runs
-    # to exhaustion left fewer items than the cap, so has_more alone is exact.
-    scan_truncated = has_more
-    scan_limit = GALLERY_SCAN_LIMIT
-
     parent_url = None
     nav_crumbs: list[dict[str, object]] = []
     if safe_subpath:
@@ -625,8 +614,12 @@ def index(subpath: str = ""):
         search_query=search_query,
         category_filter_active=bool(search_query and not safe_subpath),
         bulk_feedback=bulk_feedback,
-        scan_truncated=scan_truncated,
-        scan_limit=scan_limit,
+        # Detect scan truncation (Issue #349). The loop breaks with
+        # has_more=True only when an eligible item is dropped past the cap,
+        # and a loop that runs to exhaustion left fewer items than the cap,
+        # so has_more alone is exact.
+        scan_truncated=has_more,
+        scan_limit=GALLERY_SCAN_LIMIT,
         app_version=APP_VERSION,
         csrf=csrf_token(),
         theme_color=PWA_THEME_COLOR,
