@@ -1085,3 +1085,51 @@ def test_webhook_task_pipe_holding_grandchild_bounded_by_timeout(monkeypatch, tm
     assert resp.status_code == 504, resp.get_data(as_text=True)
     assert "timed out" in resp.get_json()["error"].lower()
     assert elapsed < 15, f"request was not bounded by the task timeout: {elapsed:.1f}s"
+
+
+def test_webhook_task_pipe_holding_grandchild_releases_readers_and_fds(monkeypatch, tmp_path):
+    """#788 (PR #790 review): the 504 from a pipe-holding grandchild must also
+    release the request's resources. If the reader threads stayed blocked on
+    the inherited pipes past the deadline, repeated timed-out requests would
+    accumulate worker threads, pipe fds, and captured buffers without bound.
+    The readers must self-terminate at the drain deadline and close their own
+    pipes instead."""
+    import os
+
+    monkeypatch.setenv("WEBHOOK_TASK_TIMEOUT", "1")
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd=(
+            "python3 -c \"import subprocess,sys;"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(8)']);"
+            "print('done')\""
+        ),
+    )
+
+    def _open_fd_count() -> int:
+        return len(os.listdir("/proc/self/fd"))
+
+    baseline_threads = threading.active_count()
+    baseline_fds = _open_fd_count()
+
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+    assert resp.status_code == 504, resp.get_data(as_text=True)
+
+    # The 504 can return while a reader is still finishing its self-termination;
+    # give it a settle window, then require nothing leaked.
+    settle_deadline = time.monotonic() + 5
+    while time.monotonic() < settle_deadline:
+        if threading.active_count() <= baseline_threads and _open_fd_count() <= baseline_fds:
+            break
+        time.sleep(0.05)
+
+    assert threading.active_count() <= baseline_threads, (
+        f"reader threads leaked after the timed-out request: "
+        f"{threading.active_count()} > {baseline_threads}"
+    )
+    if os.path.isdir("/proc/self/fd"):
+        assert _open_fd_count() <= baseline_fds, "pipe fds leaked after the timed-out request"

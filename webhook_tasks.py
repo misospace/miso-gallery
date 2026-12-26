@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import select
 import shlex
 import subprocess
 import threading
@@ -271,37 +272,60 @@ def run_configured_task(
         # Drain each pipe in its own reader thread, keeping at most
         # WEBHOOK_TASK_MAX_OUTPUT_BYTES per stream and discarding the rest, so
         # a chatty child never blocks on a full pipe (issue #788). Each reader
-        # records its kept bytes and whether anything was discarded.
-        drained: dict[str, tuple[bytes, bool]] = {}
+        # records (kept bytes, something discarded, cut off by the deadline
+        # with the pipe still open).
+        drained: dict[str, tuple[bytes, bool, bool]] = {}
 
-        def _drain(name: str, pipe) -> None:
+        def _drain(name: str, pipe, deadline: float) -> None:
             chunks: list[bytes] = []
             kept = 0
             truncated = False
-            while True:
-                chunk = pipe.read(WEBHOOK_TASK_MAX_OUTPUT_BYTES)
-                if not chunk:
-                    break
-                room = WEBHOOK_TASK_MAX_OUTPUT_BYTES - kept
-                if room <= 0:
-                    truncated = True
-                    continue
-                take = chunk[:room]
-                chunks.append(take)
-                kept += len(take)
-                if len(take) < len(chunk):
-                    truncated = True
-            pipe.close()
-            drained[name] = (b"".join(chunks), truncated)
+            cut_off = True
+            try:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    # Deadline-aware wait: a descendant that inherited the pipe
+                    # and outlives the task must not block this reader (and its
+                    # pipe fd and buffers) indefinitely. read1 returns as soon
+                    # as any byte is readable; read(n) would sleep until n
+                    # bytes or EOF and could overrun the deadline itself.
+                    try:
+                        ready, _, _ = select.select([pipe], [], [], remaining)
+                    except OSError:
+                        break
+                    if not ready:
+                        break
+                    chunk = pipe.read1(WEBHOOK_TASK_MAX_OUTPUT_BYTES)
+                    if not chunk:
+                        cut_off = False
+                        break
+                    room = WEBHOOK_TASK_MAX_OUTPUT_BYTES - kept
+                    if room <= 0:
+                        truncated = True
+                        continue
+                    take = chunk[:room]
+                    chunks.append(take)
+                    kept += len(take)
+                    if len(take) < len(chunk):
+                        truncated = True
+            finally:
+                # Record before closing so a finished reader always leaves an
+                # entry; the reader owns the pipe end, so closing it here also
+                # releases the fd even when the deadline cut the drain short.
+                drained[name] = (b"".join(chunks), truncated, cut_off)
+                pipe.close()
 
+        started = time.monotonic()
+        deadline = started + timeout
         readers = [
-            threading.Thread(target=_drain, args=("stdout", process.stdout), daemon=True),
-            threading.Thread(target=_drain, args=("stderr", process.stderr), daemon=True),
+            threading.Thread(target=_drain, args=("stdout", process.stdout, deadline), daemon=True),
+            threading.Thread(target=_drain, args=("stderr", process.stderr, deadline), daemon=True),
         ]
         for reader in readers:
             reader.start()
 
-        started = time.monotonic()
         timed_out = False
         try:
             returncode = process.wait(timeout=timeout)
@@ -313,11 +337,14 @@ def run_configured_task(
         # Bound the drain phase by the same timeout budget that
         # subprocess.run's communicate(timeout=...) enforced: a grandchild
         # that inherits a pipe and outlives the task must not pin the request
-        # thread past WEBHOOK_TASK_TIMEOUT.
-        deadline = started + timeout
+        # thread past WEBHOOK_TASK_TIMEOUT. The readers self-terminate at the
+        # deadline and close their own pipes, so a timed-out request leaves no
+        # blocked reader threads, pipe fds, or captured buffers behind.
         for reader in readers:
             reader.join(max(0.0, deadline - time.monotonic()))
-        if any(reader.is_alive() for reader in readers):
+        if any(reader.is_alive() for reader in readers) or any(
+            cut_off for _, _, cut_off in drained.values()
+        ):
             timed_out = True
 
         if timed_out:
@@ -325,7 +352,7 @@ def run_configured_task(
             return {"task": task, "success": False, "error": f"task timed out after {timeout}s"}, 504
 
         def _decode(name: str) -> str:
-            data, truncated = drained[name]
+            data, truncated, _ = drained[name]
             try:
                 text = data.decode("utf-8", "strict")
             except UnicodeDecodeError:
