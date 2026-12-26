@@ -225,6 +225,16 @@ def test_missing_service_worker_error_names_packaging_decision(tmp_path):
     assert "docs/runbook.md" in message
 
 
+def test_dockerfile_healthcheck_probes_health_endpoint():
+    """Dockerfile should define a HEALTHCHECK backed by the read-only /health endpoint (issue #789)."""
+    dockerfile = Path("Dockerfile").read_text()
+    assert "HEALTHCHECK" in dockerfile
+    cmd_lines = [line for line in dockerfile.splitlines() if line.strip().startswith("CMD ")]
+    assert any("/health" in line and "PORT" in line for line in cmd_lines), (
+        "HEALTHCHECK must probe /health on the PORT the entrypoint binds"
+    )
+
+
 def test_install_stays_library_only():
     """Enforce the issue #547 decision: no package-data / MANIFEST.in may ship data dirs."""
     pyproject = Path("pyproject.toml").read_text()
