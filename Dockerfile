@@ -45,6 +45,7 @@ ENTRYPOINT ["/bin/sh", "/app/entrypoint.sh"]
 # Health check against the read-only /health endpoint (issue #789).
 # python:3.15-slim has no curl/wget, so probe with the stdlib; the app binds
 # ${PORT:-5000} and /health answers 503 when storage is unhealthy, which
-# urllib turns into a non-zero exit.
+# urllib turns into a non-zero exit. Uses JSON (exec) form per DL3025; the
+# Python code reads PORT at runtime via os.environ.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+(os.environ.get('PORT') or '5000')+'/health',timeout=4)"
+    CMD ["python", "-c", "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:'+(os.environ.get('PORT') or '5000')+'/health',timeout=4)"]

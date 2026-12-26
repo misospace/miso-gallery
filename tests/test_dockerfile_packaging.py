@@ -235,6 +235,30 @@ def test_dockerfile_healthcheck_probes_health_endpoint():
     )
 
 
+def test_dockerfile_healthcheck_uses_json_form():
+    """HEALTHCHECK CMD must use JSON/exec form (DL3025), not shell form."""
+    dockerfile = Path("Dockerfile").read_text()
+    healthcheck_lines = [
+        line for line in dockerfile.splitlines() if "HEALTHCHECK" in line or line.strip().startswith("CMD [")
+    ]
+    for line in healthcheck_lines:
+        if line.strip().startswith("CMD "):
+            assert line.strip().startswith("CMD ["), (
+                "HEALTHCHECK CMD must use JSON/exec form per DL3025, not shell form"
+            )
+
+
+def test_entrypoint_creates_thumbnail_cache_dir():
+    """entrypoint.sh must pre-create .thumb_cache so /health is healthy on fresh volumes (issue #789)."""
+    entrypoint = Path("entrypoint.sh").read_text()
+    assert ".thumb_cache" in entrypoint, (
+        "entrypoint.sh must create .thumb_cache at startup so /health does not report it missing"
+    )
+    assert "DATA_FOLDER" in entrypoint, (
+        "entrypoint.sh must respect DATA_FOLDER env var when creating .thumb_cache"
+    )
+
+
 def test_install_stays_library_only():
     """Enforce the issue #547 decision: no package-data / MANIFEST.in may ship data dirs."""
     pyproject = Path("pyproject.toml").read_text()

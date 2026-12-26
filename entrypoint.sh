@@ -42,6 +42,11 @@ export WEB_CONCURRENCY
 # Ensure /data exists and is writable (handles bind-mounted volumes).
 mkdir -p /data
 
+# Pre-create the thumbnail cache so /health does not report it missing on a
+# fresh or empty data volume (issue #789). The app only creates this lazily
+# when a thumbnail is first requested, which never happens for an empty gallery.
+mkdir -p "${DATA_FOLDER:-/data}/.thumb_cache"
+
 # Start gunicorn with environment-driven worker count and timeout.
 # --timeout must be >= max WEBHOOK_TASK_TIMEOUT (120s) so long-running webhook tasks
 # are not killed by the worker process. We add a 10s buffer to avoid race conditions.
