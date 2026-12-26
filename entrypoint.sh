@@ -42,10 +42,14 @@ export WEB_CONCURRENCY
 # Ensure /data exists and is writable (handles bind-mounted volumes).
 mkdir -p /data
 
-# Pre-create the thumbnail cache so /health does not report it missing on a
-# fresh or empty data volume (issue #789). The app only creates this lazily
-# when a thumbnail is first requested, which never happens for an empty gallery.
-mkdir -p "${DATA_FOLDER:-/data}/.thumb_cache"
+# Pre-create the thumbnail cache so /health is healthy on a fresh or empty
+# volume (issue #789). DATA_FOLDER mirrors app.py/health.py (unset -> /data,
+# empty -> cwd); best effort so a non-writable folder cannot block startup.
+cache_root="${DATA_FOLDER-/data}"
+if ! mkdir -p "${cache_root:-.}/.thumb_cache"; then
+    echo "[entrypoint] WARNING: could not pre-create the thumbnail cache in" >&2
+    echo "[entrypoint]          ${cache_root:-.}/.thumb_cache; /health will report it missing." >&2
+fi
 
 # Start gunicorn with environment-driven worker count and timeout.
 # --timeout must be >= max WEBHOOK_TASK_TIMEOUT (120s) so long-running webhook tasks

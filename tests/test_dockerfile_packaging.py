@@ -259,6 +259,47 @@ def test_entrypoint_creates_thumbnail_cache_dir():
     )
 
 
+def test_entrypoint_thumbnail_cache_mkdir_is_best_effort():
+    """A non-writable DATA_FOLDER must not abort startup (issue #789 review).
+
+    Under ``set -e`` a bare ``mkdir -p ... .thumb_cache`` turns a cache-write
+    limitation into a container that never starts; the app previously created
+    the cache lazily and only /health reported it. The mkdir must be guarded
+    (``if !`` / ``||``) so gunicorn still launches and /health stays truthful.
+    """
+    entrypoint = Path("entrypoint.sh").read_text()
+    cache_mkdir_lines = [
+        line.strip()
+        for line in entrypoint.splitlines()
+        if "mkdir" in line and ".thumb_cache" in line
+    ]
+    assert cache_mkdir_lines, "entrypoint.sh must still pre-create .thumb_cache"
+    for line in cache_mkdir_lines:
+        assert line.startswith("if !") or "||" in line, (
+            "the .thumb_cache mkdir must be best-effort: a non-writable "
+            "DATA_FOLDER must not abort startup under set -e (issue #789 review)"
+        )
+
+
+def test_entrypoint_thumb_cache_matches_app_data_folder_semantics():
+    """DATA_FOLDER resolution must match app.py/health.py (issue #789 review).
+
+    Both resolve ``os.environ.get("DATA_FOLDER", "/data")``: unset means /data,
+    an explicit empty string means the working directory (``Path("")``). A
+    ``${DATA_FOLDER:-/data}`` expansion collapses the empty case to /data and
+    pre-creates the cache where the app never looks, leaving /health failing.
+    """
+    entrypoint = Path("entrypoint.sh").read_text()
+    assert "${DATA_FOLDER-/data}" in entrypoint, (
+        "unset DATA_FOLDER must default to /data without collapsing an "
+        "explicit empty value: use ${DATA_FOLDER-/data}, not ${DATA_FOLDER:-/data}"
+    )
+    assert re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-\.\}", entrypoint), (
+        "an empty DATA_FOLDER must resolve to the working directory, matching "
+        "Path(os.environ.get('DATA_FOLDER', '/data')) in app.py/health.py"
+    )
+
+
 def test_install_stays_library_only():
     """Enforce the issue #547 decision: no package-data / MANIFEST.in may ship data dirs."""
     pyproject = Path("pyproject.toml").read_text()
