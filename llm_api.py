@@ -23,10 +23,6 @@ from thumbnails import batch_remove_thumbnails, remove_thumbnail_cache_for
 from trash import move_to_trash
 from webhook_tasks import _validate_task_name
 
-# Destructive-operation guardrails for the LLM endpoints (issue #199)
-LLM_BULK_DELETE_MAX_ITEMS = int(os.environ.get("LLM_BULK_DELETE_MAX_ITEMS", "500"))
-LLM_DEDUP_MAX_REMOVALS = int(os.environ.get("LLM_DEDUP_MAX_REMOVALS", "200"))
-
 # LLM enumeration endpoints (/api/llm/images, /api/llm/folders, /api/llm/recent)
 # must search and page across the whole gallery, not just the first
 # GALLERY_SCAN_LIMIT items (issue #423). They request this higher bound so a
@@ -34,6 +30,8 @@ LLM_DEDUP_MAX_REMOVALS = int(os.environ.get("LLM_DEDUP_MAX_REMOVALS", "200"))
 LLM_ENUMERATION_LIMIT = 50_000
 
 
+# Destructive-operation guardrails for the LLM endpoints (issue #199); this
+# function is their single source, re-read on every app import.
 def load_env_config() -> None:
     """(Re)read the LLM guardrail limits from the environment.
 
