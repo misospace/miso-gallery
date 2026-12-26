@@ -497,7 +497,7 @@ def test_webhook_task_slot_released_after_timeout(monkeypatch, tmp_path):
     again).
     """
     # The configured command blocks far longer than the per-task timeout,
-    # so subprocess.run() raises TimeoutExpired. Reset the timeout for the
+    # so the task wait raises TimeoutExpired. Reset the timeout for the
     # second request so it can complete normally.
     client = _build_webhook_client(
         monkeypatch, tmp_path,
@@ -557,7 +557,7 @@ def test_webhook_run_rejects_non_object_json_bodies(monkeypatch, tmp_path):
     def _boom(*args, **kwargs):
         raise AssertionError(f"task subprocess must not run: {args}")
 
-    monkeypatch.setattr(webhook_tasks.subprocess, "run", _boom)
+    monkeypatch.setattr(webhook_tasks.subprocess, "Popen", _boom)
 
     for raw in ['["not-an-object"]', '"just-a-string"', "123", "true", "false", "0", "null", "{"]:
         resp = client.post(
@@ -690,7 +690,7 @@ def test_webhook_run_nested_placeholder_value_is_single_argv_entry(monkeypatch, 
 
 # ---------------------------------------------------------------------------
 # Regression tests for issue #635: a param value containing a NUL byte
-# rendered as one quoted argv element, but subprocess.run raises an uncaught
+# rendered as one quoted argv element, but the spawn raises an uncaught
 # ValueError("embedded null byte") for such argv — escaping the
 # TimeoutExpired/OSError handling in run_configured_task and surfacing as an
 # HTTP 500 to the client. The spawn boundary now rejects NUL-bearing argv
@@ -721,12 +721,12 @@ def test_webhook_run_rejects_null_byte_param_value_without_spawning(monkeypatch,
     assert ok.status_code == 200, ok.get_json()
     assert ok.get_json()["stdout"].strip() == "plain"
 
-    real_run = webhook_tasks.subprocess.run
+    real_popen = webhook_tasks.subprocess.Popen
 
     def _boom(*args, **kwargs):
         raise AssertionError(f"task subprocess must not run: {args}")
 
-    monkeypatch.setattr(webhook_tasks.subprocess, "run", _boom)
+    monkeypatch.setattr(webhook_tasks.subprocess, "Popen", _boom)
     resp = client.post(
         "/api/webhook/run",
         json={"task": "generate", "params": {"name": "a\0b"}},
@@ -739,7 +739,7 @@ def test_webhook_run_rejects_null_byte_param_value_without_spawning(monkeypatch,
     # The rejected request must not have leaked the concurrency slot: with the
     # real spawn path restored, a normal task runs again instead of hitting
     # the 503 pool-saturation guard.
-    monkeypatch.setattr(webhook_tasks.subprocess, "run", real_run)
+    monkeypatch.setattr(webhook_tasks.subprocess, "Popen", real_popen)
     after = client.post(
         "/api/webhook/run",
         json={"task": "generate", "params": {"name": "plain"}},
@@ -762,7 +762,7 @@ def test_llm_task_run_rejects_null_byte_param_value(monkeypatch, tmp_path):
     def _boom(*args, **kwargs):
         raise AssertionError(f"task subprocess must not run: {args}")
 
-    monkeypatch.setattr(webhook_tasks.subprocess, "run", _boom)
+    monkeypatch.setattr(webhook_tasks.subprocess, "Popen", _boom)
     resp = client.post(
         "/api/llm/task/run",
         json={"task": "generate", "params": {"name": "a\0b"}},
@@ -897,3 +897,239 @@ def test_webhook_secret_with_non_utf8_env_byte_fails_closed(monkeypatch, tmp_pat
 
     assert resp.status_code == 401
     assert resp.get_json() == {"error": "Webhook secret required"}
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for issue #788: captured webhook task stdout/stderr is now
+# capped per stream. `run_configured_task()` used to invoke the task via
+# `subprocess.run(..., capture_output=True, text=True)`, whose
+# `communicate()` accumulated the child's entire stdout and stderr in worker
+# memory. A chatty task (or one compromised via a param value) could therefore
+# exhaust the gunicorn worker's memory. The spawn now uses `Popen` with two
+# reader threads that keep at most WEBHOOK_TASK_MAX_OUTPUT_BYTES per stream and
+# silently discard the rest, draining past the cap so a chatty child never
+# blocks on a full pipe. These tests pin the cap, the drain-past-cap behavior
+# (a chatty writer still ends via the normal 504 timeout), and that output just
+# under the cap is preserved intact.
+# ---------------------------------------------------------------------------
+
+
+def test_webhook_task_stdout_capped_at_max_output_bytes(monkeypatch, tmp_path):
+    """#788: ~1 MiB of stdout is truncated to the per-stream cap; the task
+    still completes normally with 200 / success (drain continues past the cap
+    so the child is not blocked on a full pipe)."""
+    import webhook_tasks
+
+    cap = webhook_tasks.WEBHOOK_TASK_MAX_OUTPUT_BYTES
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd='python3 -c "import sys; sys.stdout.write(\'x\' * 1048576)"',
+    )
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+
+    assert resp.status_code == 200, resp.get_json()
+    payload = resp.get_json()
+    assert payload["success"] is True
+    captured = len(payload["stdout"].encode())
+    assert captured <= cap
+    # The child emitted far more than the cap, so the capture must be exactly
+    # the cap (proving truncation, not merely a small output).
+    assert captured == cap
+
+
+def test_webhook_task_stderr_capped_at_max_output_bytes(monkeypatch, tmp_path):
+    """#788: the stderr stream is capped independently of stdout."""
+    import webhook_tasks
+
+    cap = webhook_tasks.WEBHOOK_TASK_MAX_OUTPUT_BYTES
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd='python3 -c "import sys; sys.stderr.write(\'y\' * 1048576)"',
+    )
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+
+    assert resp.status_code == 200, resp.get_json()
+    payload = resp.get_json()
+    assert payload["success"] is True
+    captured = len(payload["stderr"].encode())
+    assert captured <= cap
+    assert captured == cap
+    # stdout stayed empty; the cap is per-stream, not a shared budget.
+    assert payload["stdout"] == ""
+
+
+def test_webhook_task_chatty_writer_past_cap_still_times_out(monkeypatch, tmp_path):
+    """#788: a task that keeps writing past the cap until it exceeds a short
+    WEBHOOK_TASK_TIMEOUT must still end via the normal 504 timeout path. This
+    proves the reader threads keep draining past the cap (so the child is never
+    blocked on a full pipe and is not killed early just for being chatty)."""
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd=(
+            "python3 -c \"import sys\n"
+            "while True:\n"
+            "    sys.stdout.write('x' * 65536)\n"
+            "    sys.stdout.flush()\n"
+            "\""
+        ),
+    )
+    # Force a short, predictable timeout so the chatty writer is killed mid-run.
+    monkeypatch.setenv("WEBHOOK_TASK_TIMEOUT", "1")
+
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+
+    assert resp.status_code == 504
+    assert "timed out" in resp.get_json()["error"].lower()
+
+
+def test_webhook_task_output_just_under_cap_is_fully_captured(monkeypatch, tmp_path):
+    """#788: output below the cap must be preserved intact, not truncated."""
+    import webhook_tasks
+
+    cap = webhook_tasks.WEBHOOK_TASK_MAX_OUTPUT_BYTES
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd=f'python3 -c "import sys; sys.stdout.write(\'z\' * {cap - 1})"',
+    )
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+
+    assert resp.status_code == 200, resp.get_json()
+    payload = resp.get_json()
+    assert payload["success"] is True
+    assert payload["stdout"] == "z" * (cap - 1)
+    assert len(payload["stdout"].encode()) == cap - 1
+
+
+def test_webhook_task_cap_mid_utf8_sequence_still_returns_200(monkeypatch, tmp_path):
+    """#788: the byte cap can cut a multibyte UTF-8 sequence in half (65536
+    % 3 == 1 for a 3-byte character). The response must still be 200 with the
+    undecodable tail replaced, not a 500 that uncapped output would never
+    have produced."""
+    import webhook_tasks
+
+    cap = webhook_tasks.WEBHOOK_TASK_MAX_OUTPUT_BYTES
+    assert cap % 3 != 0, "test assumes the cap cuts a 3-byte sequence mid-character"
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd=f'python3 -c "import sys; sys.stdout.write(\'€\' * {cap // 3 + 1000})"',
+    )
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    payload = resp.get_json()
+    assert payload["success"] is True
+    assert "\ufffd" in payload["stdout"]
+
+
+def test_webhook_task_output_newlines_normalized_like_text_mode(monkeypatch, tmp_path):
+    """#788: the byte drain must mirror text=True's universal-newlines
+    translation (\\r\\n and \\r become \\n) so CRLF-emitting tasks see no
+    content change."""
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd='python3 -c "import sys; sys.stdout.write(\'a\\r\\nb\\rc\\n\')"',
+    )
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    assert resp.get_json()["stdout"] == "a\nb\nc\n"
+
+
+def test_webhook_task_pipe_holding_grandchild_bounded_by_timeout(monkeypatch, tmp_path):
+    """#788: if the task leaves a grandchild holding the stdout pipe open
+    after the task process exits, the response must still be bounded by
+    WEBHOOK_TASK_TIMEOUT (504) — matching the old subprocess.run(
+    communicate(timeout=...)) behavior — instead of hanging the request
+    thread on the reader join."""
+    monkeypatch.setenv("WEBHOOK_TASK_TIMEOUT", "1")
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd=(
+            "python3 -c \"import subprocess,sys;"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)']);"
+            "print('done')\""
+        ),
+    )
+    start = time.monotonic()
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+    elapsed = time.monotonic() - start
+
+    assert resp.status_code == 504, resp.get_data(as_text=True)
+    assert "timed out" in resp.get_json()["error"].lower()
+    assert elapsed < 15, f"request was not bounded by the task timeout: {elapsed:.1f}s"
+
+
+def test_webhook_task_pipe_holding_grandchild_releases_readers_and_fds(monkeypatch, tmp_path):
+    """#788 (PR #790 review): the 504 from a pipe-holding grandchild must also
+    release the request's resources. If the reader threads stayed blocked on
+    the inherited pipes past the deadline, repeated timed-out requests would
+    accumulate worker threads, pipe fds, and captured buffers without bound.
+    The readers must self-terminate at the drain deadline and close their own
+    pipes instead."""
+    import os
+
+    monkeypatch.setenv("WEBHOOK_TASK_TIMEOUT", "1")
+    client = _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd=(
+            "python3 -c \"import subprocess,sys;"
+            "subprocess.Popen([sys.executable,'-c','import time;time.sleep(8)']);"
+            "print('done')\""
+        ),
+    )
+
+    def _open_fd_count() -> int:
+        return len(os.listdir("/proc/self/fd"))
+
+    baseline_threads = threading.active_count()
+    baseline_fds = _open_fd_count()
+
+    resp = client.post(
+        "/api/webhook/run",
+        json={"task": "generate", "params": {}},
+        headers={"Authorization": "Bearer test-secret-123"},
+    )
+    assert resp.status_code == 504, resp.get_data(as_text=True)
+
+    # The 504 can return while a reader is still finishing its self-termination;
+    # give it a settle window, then require nothing leaked.
+    settle_deadline = time.monotonic() + 5
+    while time.monotonic() < settle_deadline:
+        if threading.active_count() <= baseline_threads and _open_fd_count() <= baseline_fds:
+            break
+        time.sleep(0.05)
+
+    assert threading.active_count() <= baseline_threads, (
+        f"reader threads leaked after the timed-out request: "
+        f"{threading.active_count()} > {baseline_threads}"
+    )
+    if os.path.isdir("/proc/self/fd"):
+        assert _open_fd_count() <= baseline_fds, "pipe fds leaked after the timed-out request"

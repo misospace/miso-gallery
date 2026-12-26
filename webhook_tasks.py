@@ -16,9 +16,11 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import select
 import shlex
 import subprocess
 import threading
+import time
 
 WEBHOOK_TASK_PREFIX = "WEBHOOK_TASK_"
 _VALID_TASK_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
@@ -31,7 +33,7 @@ _PARAM_PLACEHOLDER_RE = re.compile(r"\{params\.([A-Za-z0-9_-]+)\}")
 
 # Per-process concurrency cap for webhook task subprocesses (issue #448).
 #
-# `run_configured_task()` invokes a configured command via `subprocess.run(...)`
+# `run_configured_task()` invokes a configured command via a subprocess
 # synchronously in the request thread. With `WEBHOOK_TASK_TIMEOUT` capped at 120s
 # and gunicorn `--timeout` set to 130s, a single webhook call can occupy a worker
 # for up to two minutes. The shipped default worker count is 2
@@ -46,6 +48,13 @@ _PARAM_PLACEHOLDER_RE = re.compile(r"\{params\.([A-Za-z0-9_-]+)\}")
 # semaphore instance because module-level state is per-process.
 WEBHOOK_TASK_MAX_CONCURRENT = 1
 _webhook_task_slot = threading.BoundedSemaphore(WEBHOOK_TASK_MAX_CONCURRENT)
+
+# Per-stream cap on captured task stdout/stderr (issue #788): unbounded
+# capture lets a runaway task exhaust worker memory. Reader threads keep
+# draining past the cap (discarding the excess) so a chatty child never
+# blocks on a full pipe.
+WEBHOOK_TASK_MAX_OUTPUT_BYTES = 65536
+
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip()
 
 
@@ -205,7 +214,7 @@ def run_configured_task(
         return {"error": str(exc)}, 400
 
     # Spawn-boundary guard (issue #635): execve forbids NUL bytes in argv
-    # strings, so subprocess.run would raise an uncaught
+    # strings, so the spawn would raise an uncaught
     # ValueError("embedded null byte") that escapes the only-
     # TimeoutExpired/OSError handling below and surfaces as an HTTP 500.
     # Template text cannot contain NUL (env values are NUL-terminated C
@@ -250,29 +259,126 @@ def run_configured_task(
 
     try:
         try:
-            completed = subprocess.run(
+            process = subprocess.Popen(
                 argv,
                 cwd=str(_app().DATA_FOLDER),
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
-        except subprocess.TimeoutExpired:
-            log_security_event("webhook_task", "error", task=task, reason="timeout", timeout=timeout)
-            return {"task": task, "success": False, "error": f"task timed out after {timeout}s"}, 504
         except OSError as exc:
             log_security_event("webhook_task", "error", task=task, reason="spawn_failed", error=str(exc))
             return {"task": task, "success": False, "error": f"failed to execute task: {exc}"}, 500
 
-        success = completed.returncode == 0
-        log_security_event("webhook_task", "success" if success else "error", task=task, exit_code=completed.returncode)
+        # Drain each pipe in its own reader thread, keeping at most
+        # WEBHOOK_TASK_MAX_OUTPUT_BYTES per stream and discarding the rest, so
+        # a chatty child never blocks on a full pipe (issue #788). Each reader
+        # records (kept bytes, something discarded, cut off by the deadline
+        # with the pipe still open).
+        drained: dict[str, tuple[bytes, bool, bool]] = {}
+
+        def _drain(name: str, pipe, deadline: float) -> None:
+            chunks: list[bytes] = []
+            kept = 0
+            truncated = False
+            cut_off = True
+            try:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    # Deadline-aware wait: a descendant that inherited the pipe
+                    # and outlives the task must not block this reader (and its
+                    # pipe fd and buffers) indefinitely. read1 returns as soon
+                    # as any byte is readable; read(n) would sleep until n
+                    # bytes or EOF and could overrun the deadline itself.
+                    try:
+                        ready, _, _ = select.select([pipe], [], [], remaining)
+                    except OSError:
+                        break
+                    if not ready:
+                        break
+                    chunk = pipe.read1(WEBHOOK_TASK_MAX_OUTPUT_BYTES)
+                    if not chunk:
+                        cut_off = False
+                        break
+                    room = WEBHOOK_TASK_MAX_OUTPUT_BYTES - kept
+                    if room <= 0:
+                        truncated = True
+                        continue
+                    take = chunk[:room]
+                    chunks.append(take)
+                    kept += len(take)
+                    if len(take) < len(chunk):
+                        truncated = True
+            finally:
+                # Record before closing so a finished reader always leaves an
+                # entry; the reader owns the pipe end, so closing it here also
+                # releases the fd even when the deadline cut the drain short.
+                drained[name] = (b"".join(chunks), truncated, cut_off)
+                pipe.close()
+
+        started = time.monotonic()
+        deadline = started + timeout
+        readers = [
+            threading.Thread(target=_drain, args=("stdout", process.stdout, deadline), daemon=True),
+            threading.Thread(target=_drain, args=("stderr", process.stderr, deadline), daemon=True),
+        ]
+        for reader in readers:
+            reader.start()
+
+        timed_out = False
+        try:
+            returncode = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            timed_out = True
+
+        # Bound the drain phase by the same timeout budget that
+        # subprocess.run's communicate(timeout=...) enforced: a grandchild
+        # that inherits a pipe and outlives the task must not pin the request
+        # thread past WEBHOOK_TASK_TIMEOUT. The readers self-terminate at the
+        # deadline and close their own pipes, so a timed-out request leaves no
+        # blocked reader threads, pipe fds, or captured buffers behind.
+        for reader in readers:
+            reader.join(max(0.0, deadline - time.monotonic()))
+        if any(reader.is_alive() for reader in readers) or any(
+            cut_off for _, _, cut_off in drained.values()
+        ):
+            timed_out = True
+
+        if timed_out:
+            log_security_event("webhook_task", "error", task=task, reason="timeout", timeout=timeout)
+            return {"task": task, "success": False, "error": f"task timed out after {timeout}s"}, 504
+
+        def _decode(name: str) -> str:
+            data, truncated, _ = drained[name]
+            try:
+                text = data.decode("utf-8", "strict")
+            except UnicodeDecodeError:
+                if not truncated:
+                    raise
+                # The cap can cut a multibyte UTF-8 sequence in half; replace
+                # the undecodable tail instead of failing with a 500 that
+                # uncapped output would not have produced.
+                text = data.decode("utf-8", "replace")
+            # Mirror the universal-newlines translation text=True applied.
+            return text.replace("\r\n", "\n").replace("\r", "\n")
+
+        # Decode here with utf-8/strict, mirroring subprocess.run(text=True)
+        # on the pinned interpreter: undecodable uncapped output still escapes
+        # as a 500 before any success/error audit event is recorded.
+        stdout_text = _decode("stdout")
+        stderr_text = _decode("stderr")
+
+        success = returncode == 0
+        log_security_event("webhook_task", "success" if success else "error", task=task, exit_code=returncode)
         return {
             "task": task,
             "success": success,
-            "exitCode": completed.returncode,
-            "stdout": completed.stdout,
-            "stderr": completed.stderr,
+            "exitCode": returncode,
+            "stdout": stdout_text,
+            "stderr": stderr_text,
         }, 200
     finally:
         _webhook_task_slot.release()

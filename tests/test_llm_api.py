@@ -823,7 +823,7 @@ def test_llm_task_run_non_object_body_does_not_spawn_subprocess(monkeypatch, tmp
     def _boom(*args, **kwargs):
         raise AssertionError(f"task subprocess must not run: {args}")
 
-    monkeypatch.setattr(webhook_tasks_module.subprocess, "run", _boom)
+    monkeypatch.setattr(webhook_tasks_module.subprocess, "Popen", _boom)
 
     for raw in _NON_OBJECT_JSON_BODIES:
         _reset_rate_limiters()
@@ -872,7 +872,7 @@ def test_llm_task_run_rejects_non_string_task_values(monkeypatch, tmp_path):
     def _boom(*args, **kwargs):
         raise AssertionError(f"task subprocess must not run: {args}")
 
-    monkeypatch.setattr(webhook_tasks_module.subprocess, "run", _boom)
+    monkeypatch.setattr(webhook_tasks_module.subprocess, "Popen", _boom)
 
     # A cached thumbnail for sample.png makes "no gallery state mutated"
     # observable: the purge path deletes cache files by identity prefix, so a
