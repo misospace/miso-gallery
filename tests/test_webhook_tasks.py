@@ -3,6 +3,8 @@ import shlex
 import threading
 import time
 
+import pytest
+
 from conftest import auth_header, build_client
 
 
@@ -1133,3 +1135,106 @@ def test_webhook_task_pipe_holding_grandchild_releases_readers_and_fds(monkeypat
     )
     if os.path.isdir("/proc/self/fd"):
         assert _open_fd_count() <= baseline_fds, "pipe fds leaked after the timed-out request"
+
+
+# ---------------------------------------------------------------------------
+# Regression tests for issue #792: a reader.start() failure must not orphan
+# the task subprocess (kill + reap + close unowned pipes before propagating).
+# ---------------------------------------------------------------------------
+
+
+def _noop_log_security_event(*args, **kwargs):
+    pass
+
+
+def test_webhook_task_reader_start_failure_kills_task_and_closes_pipes(monkeypatch, tmp_path):
+    """#792: when the first reader thread fails to start (e.g. the OS cannot
+    create more threads), the task subprocess must be killed and reaped and
+    both pipe fds closed before the error propagates — otherwise the orphaned
+    child blocks on a full pipe and is never reaped."""
+    import signal
+
+    import webhook_tasks
+
+    _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd='python3 -c "import time; time.sleep(30)"',
+    )
+
+    spawned = []
+    real_popen = webhook_tasks.subprocess.Popen
+
+    def _recording_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    def _fail_start(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(webhook_tasks.subprocess, "Popen", _recording_popen)
+    monkeypatch.setattr(threading.Thread, "start", _fail_start)
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        webhook_tasks.run_configured_task({"task": "generate"}, _noop_log_security_event)
+
+    assert len(spawned) == 1
+    proc = spawned[0]
+    # The child was killed and reaped, not left running or zombified.
+    assert proc.returncode == -signal.SIGKILL
+    # No reader ever took ownership of the pipes, so the failure path closed
+    # both of them.
+    assert proc.stdout.closed
+    assert proc.stderr.closed
+
+
+def test_webhook_task_partial_reader_start_failure_leaves_owned_pipe_to_reader(monkeypatch, tmp_path):
+    """#792: when the stderr reader fails to start after the stdout reader is
+    already running, the cleanup must not close the pipe the live reader owns
+    (that would race the reader's own close). Only the unowned stderr pipe is
+    closed; the running reader still self-terminates once the killed child's
+    write end closes and closes stdout itself."""
+    import signal
+
+    import webhook_tasks
+
+    _build_webhook_client(
+        monkeypatch, tmp_path,
+        task_cmd='python3 -c "import time; time.sleep(30)"',
+    )
+
+    spawned = []
+    real_popen = webhook_tasks.subprocess.Popen
+    real_start = threading.Thread.start
+    starts = 0
+
+    def _recording_popen(*args, **kwargs):
+        proc = real_popen(*args, **kwargs)
+        spawned.append(proc)
+        return proc
+
+    def _fail_second_start(self):
+        nonlocal starts
+        starts += 1
+        if starts > 1:
+            raise RuntimeError("can't start new thread")
+        return real_start(self)
+
+    monkeypatch.setattr(webhook_tasks.subprocess, "Popen", _recording_popen)
+    monkeypatch.setattr(threading.Thread, "start", _fail_second_start)
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        webhook_tasks.run_configured_task({"task": "generate"}, _noop_log_security_event)
+
+    assert len(spawned) == 1
+    proc = spawned[0]
+    assert proc.returncode == -signal.SIGKILL
+    # The stderr pipe had no reader: the failure path closed it.
+    assert proc.stderr.closed
+    # The stdout pipe belonged to the started reader: it was not closed
+    # underneath the reader, and the reader closed it itself once the killed
+    # child's write end closed (EOF).
+    settle_deadline = time.monotonic() + 5
+    while time.monotonic() < settle_deadline and not proc.stdout.closed:
+        time.sleep(0.05)
+    assert proc.stdout.closed

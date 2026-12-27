@@ -323,8 +323,19 @@ def run_configured_task(
             threading.Thread(target=_drain, args=("stdout", process.stdout, deadline), daemon=True),
             threading.Thread(target=_drain, args=("stderr", process.stderr, deadline), daemon=True),
         ]
-        for reader in readers:
-            reader.start()
+        # Issue #792: on reader.start() failure, kill and reap the child and
+        # close the pipes no reader owns (a started reader owns its pipe and
+        # closes it itself at the drain deadline) before propagating.
+        pipes = (process.stdout, process.stderr)
+        for owned, reader in enumerate(readers):
+            try:
+                reader.start()
+            except BaseException:
+                process.kill()
+                process.wait()
+                for pipe in pipes[owned:]:
+                    pipe.close()
+                raise
 
         timed_out = False
         try:
