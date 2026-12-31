@@ -18,7 +18,7 @@
     body { background:var(--bg); color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; min-height:100vh; }
     header { background:var(--surface-2); padding:20px 30px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); gap:12px; flex-wrap:wrap; }
     h1 { font-size:1.5rem; background:linear-gradient(90deg,var(--accent),var(--accent-strong)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
-    .header-actions { display:flex; align-items:center; gap:10px; margin-left:auto; }
+    .header-actions { display:flex; align-items:center; gap:10px; margin-left:auto; flex-wrap:wrap; }
     .breadcrumb { color:var(--muted); font-size:0.9rem; }
     .breadcrumb a { color:var(--accent); text-decoration:none; }
     .refresh-btn { background:linear-gradient(135deg,#2f2f4f 0%,#243357 100%); color:#f5a623; border:1px solid #4b4b75; border-radius:8px; padding:8px 12px; font-size:0.9rem; cursor:pointer; }
@@ -48,7 +48,8 @@
     .upload-submit { background:linear-gradient(135deg,#2f2f4f 0%,#243357 100%); color:#f5a623; border:1px solid #4b4b75; border-radius:6px; padding:8px 14px; cursor:pointer; font-size:0.85rem; }
     .bulk-feedback { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:-4px 0 15px; padding:10px 12px; border-radius:8px; border:1px solid #2f3a2f; background:#152015; color:#cfe8cf; }
     .bulk-feedback.info { border-color:var(--border-strong); background:var(--surface-2); color:var(--fg); }
-    .bulk-feedback strong { color:var(--accent); }
+    .bulk-feedback strong { color:#f6c36d; }
+    .bulk-feedback.info strong { color:var(--accent); }
     .toolbar button { background:var(--surface-3); color:var(--fg); border:1px solid var(--border-strong); border-radius:6px; padding:8px 12px; cursor:pointer; font-size:0.85rem; }
     .selection-actions .danger { background:#a52834; color:#ffffff; border:1px solid #dc3545; border-radius:6px; padding:8px 12px; cursor:pointer; font-size:0.85rem; }
     .toolbar button:disabled { opacity:0.5; cursor:not-allowed; }

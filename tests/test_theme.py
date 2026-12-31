@@ -456,3 +456,22 @@ def test_danger_buttons_have_explicit_foreground_with_contrast(template, selecto
     background = re.search(r"(?:^|;)\s*background\s*:\s*(#[0-9a-fA-F]{3,6})\s*;", block)
     assert background, template
     assert _contrast(color.group(1), background.group(1)) >= 4.5, template
+
+
+@pytest.mark.parametrize("name", ["index.html", "recent.html"])
+def test_header_actions_wrap_so_toggle_stays_reachable(name):
+    source = (ROOT / "templates" / name).read_text(encoding="utf-8")
+    match = re.search(r"\.header-actions\s*\{([^}]*)\}", source)
+    assert match, name
+    assert "flex-wrap:wrap" in match.group(1), name
+
+
+def test_bulk_feedback_strong_contrast_on_fixed_success_surface():
+    source = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+    feedback = re.search(r"\.bulk-feedback\s*\{([^}]*)\}", source).group(1)
+    strong = re.search(r"\.bulk-feedback strong\s*\{([^}]*)\}", source).group(1)
+    background = re.search(r"background:\s*(#[0-9a-fA-F]{3,6})", feedback).group(1)
+    color = re.search(r"color:\s*(#[0-9a-fA-F]{3,6})", strong).group(1)
+    assert _contrast(color, background) >= 4.5
+    info_strong = re.search(r"\.bulk-feedback\.info strong\s*\{([^}]*)\}", source)
+    assert info_strong and "var(--accent)" in info_strong.group(1)
