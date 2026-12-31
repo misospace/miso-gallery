@@ -39,17 +39,17 @@ def _plain_button_rule():
 
 def test_plain_button_has_explicit_hex_color():
     rule = _plain_button_rule()
-    match = re.search(r"(?:^|;)\s*color\s*:\s*(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})\b", rule)
+    match = re.search(r"(?:^|;)\s*color\s*:\s*(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\b", rule)
     assert match, f"plain button rule has no explicit hex color declaration: {rule!r}"
 
 
 def test_plain_button_contrast_against_gradient_stops():
     rule = _plain_button_rule()
-    color_match = re.search(r"(?:^|;)\s*color\s*:\s*(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})\b", rule)
+    color_match = re.search(r"(?:^|;)\s*color\s*:\s*(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\b", rule)
     assert color_match, f"plain button rule has no explicit hex color declaration: {rule!r}"
     gradient_match = re.search(r"background\s*:\s*linear-gradient\(([^)]*)\)", rule)
     assert gradient_match, f"plain button rule has no linear-gradient background: {rule!r}"
-    stops = re.findall(r"#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}", gradient_match.group(1))
+    stops = re.findall(r"(?:#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3})\b", gradient_match.group(1))
     assert len(stops) >= 2, f"expected at least two gradient stops, got {stops!r}"
     for stop in stops:
         contrast = _contrast(color_match.group(1), stop)
