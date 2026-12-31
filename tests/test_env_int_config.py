@@ -32,7 +32,9 @@ def _run_import(code: str, extra_env: dict[str, str]) -> subprocess.CompletedPro
     return result
 
 
-@pytest.mark.parametrize("raw,expected", [("42", 42), (" 42 ", 42), ("1", 1), ("0", 0)])
+@pytest.mark.parametrize(
+    "raw,expected", [("42", 42), (" 42 ", 42), ("1", 1), ("0", 0), ("-1", -1), ("-2", -2)]
+)
 def test_env_int_valid(monkeypatch, raw, expected):
     monkeypatch.setenv("TEST_ENV_INT", raw)
     assert _env_int("TEST_ENV_INT", 99) == expected
@@ -55,29 +57,11 @@ def test_env_int_malformed_returns_default_and_warns(monkeypatch, caplog, raw):
     ), caplog.text
 
 
-@pytest.mark.parametrize("raw", ["-1"])
-def test_env_int_below_default_minimum(monkeypatch, caplog, raw):
-    monkeypatch.setenv("TEST_ENV_INT", raw)
-    with caplog.at_level(logging.WARNING, logger="security"):
-        assert _env_int("TEST_ENV_INT", 99) == 99
-    assert any("TEST_ENV_INT" in record.getMessage() for record in caplog.records)
-
-
-def test_env_int_minimum_zero_allows_zero(monkeypatch):
-    monkeypatch.setenv("TEST_ENV_INT", "0")
-    assert _env_int("TEST_ENV_INT", 3600, minimum=0) == 0
-
-
-def test_env_int_minimum_zero_rejects_negative(monkeypatch):
+def test_env_int_negative_is_preserved_without_warning(monkeypatch, caplog):
     monkeypatch.setenv("TEST_ENV_INT", "-1")
-    assert _env_int("TEST_ENV_INT", 3600, minimum=0) == 3600
-
-
-def test_env_int_custom_minimum(monkeypatch):
-    monkeypatch.setenv("TEST_ENV_INT", "9")
-    assert _env_int("TEST_ENV_INT", 42, minimum=10) == 42
-    monkeypatch.setenv("TEST_ENV_INT", "10")
-    assert _env_int("TEST_ENV_INT", 42, minimum=10) == 10
+    with caplog.at_level(logging.WARNING, logger="security"):
+        assert _env_int("TEST_ENV_INT", 3600) == -1
+    assert not caplog.records
 
 
 def _restore_llm_env(monkeypatch):
@@ -88,11 +72,22 @@ def _restore_llm_env(monkeypatch):
 
 def test_llm_api_load_env_config_malformed(monkeypatch):
     monkeypatch.setenv("LLM_BULK_DELETE_MAX_ITEMS", "abc")
-    monkeypatch.setenv("LLM_DEDUP_MAX_REMOVALS", "-1")
+    monkeypatch.setenv("LLM_DEDUP_MAX_REMOVALS", "xyz")
     try:
         llm_api.load_env_config()
         assert llm_api.LLM_BULK_DELETE_MAX_ITEMS == 500
         assert llm_api.LLM_DEDUP_MAX_REMOVALS == 200
+    finally:
+        _restore_llm_env(monkeypatch)
+
+
+def test_llm_api_load_env_config_negative_is_valid(monkeypatch):
+    monkeypatch.setenv("LLM_BULK_DELETE_MAX_ITEMS", "-1")
+    monkeypatch.setenv("LLM_DEDUP_MAX_REMOVALS", "-2")
+    try:
+        llm_api.load_env_config()
+        assert llm_api.LLM_BULK_DELETE_MAX_ITEMS == -1
+        assert llm_api.LLM_DEDUP_MAX_REMOVALS == -2
     finally:
         _restore_llm_env(monkeypatch)
 
@@ -143,11 +138,11 @@ def test_thumbnails_load_env_config_zero_is_valid(monkeypatch):
         _restore_thumbnails_env(monkeypatch)
 
 
-def test_thumbnails_load_env_config_negative_falls_back(monkeypatch):
+def test_thumbnails_load_env_config_negative_is_valid(monkeypatch):
     monkeypatch.setenv("GALLERY_COVER_CACHE_TTL", "-1")
     try:
         thumbnails.load_env_config()
-        assert thumbnails.FOLDER_COVER_CACHE_TTL == 3600
+        assert thumbnails.FOLDER_COVER_CACHE_TTL == -1
     finally:
         _restore_thumbnails_env(monkeypatch)
 
@@ -187,11 +182,12 @@ def test_app_malformed_env_falls_back(tmp_path):
         str(30 * 86400),
         str(2 * 1024**3),
         "0",
-        "50",
+        "-2",
         str(10 * 1024**3),
     ]
     assert "Invalid SESSION_LIFETIME_DAYS='abc'" in result.stderr
     assert "BULK_DELETE_MAX_ITEMS" not in result.stderr
+    assert "BULK_DELETE_MAX_FOLDERS" not in result.stderr
 
 
 def test_app_valid_env(tmp_path):
@@ -220,10 +216,19 @@ def test_app_valid_env(tmp_path):
 def test_gallery_scan_malformed_env_falls_back():
     result = _run_import(
         "import gallery_scan\nprint(gallery_scan.GALLERY_SCAN_LIMIT)\nprint(gallery_scan.GALLERY_SCAN_CACHE_TTL)\n",
-        {"GALLERY_SCAN_LIMIT": "abc", "GALLERY_SCAN_CACHE_TTL": "-1"},
+        {"GALLERY_SCAN_LIMIT": "abc", "GALLERY_SCAN_CACHE_TTL": "xyz"},
     )
     assert result.stdout.splitlines() == ["5000", "10"]
     assert "Invalid GALLERY_SCAN_LIMIT='abc'" in result.stderr
+
+
+def test_gallery_scan_negative_env_is_valid():
+    result = _run_import(
+        "import gallery_scan\nprint(gallery_scan.GALLERY_SCAN_LIMIT)\nprint(gallery_scan.GALLERY_SCAN_CACHE_TTL)\n",
+        {"GALLERY_SCAN_LIMIT": "-1", "GALLERY_SCAN_CACHE_TTL": "-2"},
+    )
+    assert result.stdout.splitlines() == ["-1", "-2"]
+    assert "Invalid" not in result.stderr
 
 
 def test_app_bulk_delete_zero_env_is_valid(tmp_path):
@@ -243,6 +248,26 @@ def test_app_bulk_delete_zero_env_is_valid(tmp_path):
         },
     )
     assert result.stdout.splitlines() == ["0", "0", "0"]
+    assert "Invalid BULK_DELETE" not in result.stderr
+
+
+def test_app_bulk_delete_negative_env_is_valid(tmp_path):
+    result = _run_import(
+        (
+            "import app\n"
+            "print(app.BULK_DELETE_MAX_ITEMS)\n"
+            "print(app.BULK_DELETE_MAX_FOLDERS)\n"
+            "print(app.BULK_DELETE_FOLDER_SIZE_CAP)\n"
+        ),
+        {
+            "SECRET_KEY": "test-secret",
+            "DATA_FOLDER": str(tmp_path),
+            "BULK_DELETE_MAX_ITEMS": "-1",
+            "BULK_DELETE_MAX_FOLDERS": "-2",
+            "BULK_DELETE_FOLDER_SIZE_CAP": "-3",
+        },
+    )
+    assert result.stdout.splitlines() == ["-1", "-2", "-3"]
     assert "Invalid BULK_DELETE" not in result.stderr
 
 
