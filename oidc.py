@@ -44,6 +44,18 @@ def resolve_oidc_token_url() -> str:
     return os.environ.get("OIDC_ISSUER", "").rstrip("/") + "/protocol/openid-connect/token"
 
 
+def _store_oidc_tokens(token: dict) -> None:
+    """Persist a token response's refresh token and expiry in the session.
+
+    Shared by the callback (initial login) and refresh (token rotation) so
+    both store exactly the same session keys for the same response shape.
+    """
+    if token.get("refresh_token"):
+        session["oidc_refresh_token"] = token["refresh_token"]
+    if token.get("expires_in"):
+        session["oidc_token_expires_at"] = time.time() + int(token["expires_in"])
+
+
 def register_oidc_routes(app, log_security_event) -> None:
     """Register the OIDC auth routes on ``app``.
 
@@ -116,10 +128,7 @@ def register_oidc_routes(app, log_security_event) -> None:
             session["auth_method"] = "oidc"
 
             # Store refresh token and expiry for future token refresh
-            if token.get("refresh_token"):
-                session["oidc_refresh_token"] = token["refresh_token"]
-            if token.get("expires_in"):
-                session["oidc_token_expires_at"] = time.time() + int(token["expires_in"])
+            _store_oidc_tokens(token)
 
             log_security_event("login", "success", auth_method="oidc", oidc_sub=oidc_sub)
 
@@ -176,10 +185,7 @@ def register_oidc_routes(app, log_security_event) -> None:
             oauth_session = OAuth2Session(client_id, client_secret, token={"refresh_token": refresh_token})
             new_token = oauth_session.refresh_token(token_url)
 
-            if new_token.get("refresh_token"):
-                session["oidc_refresh_token"] = new_token["refresh_token"]
-            if new_token.get("expires_in"):
-                session["oidc_token_expires_at"] = time.time() + int(new_token["expires_in"])
+            _store_oidc_tokens(new_token)
 
             user_info = oauth.oidc.userinfo(token={"access_token": new_token["access_token"]})
             allowed, reason = verify_oidc_authorization(user_info)
