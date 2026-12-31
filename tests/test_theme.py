@@ -434,3 +434,25 @@ def test_theme_vars_meet_contrast_on_their_surfaces(theme_css_source):
         assert _contrast(var("--accent", theme), var("--surface-2", theme)) >= 4.5, theme
         assert _contrast(var("--accent-strong", theme), var("--surface-2", theme)) >= 3.0, theme
         assert _contrast(var("--success", theme), var("--surface-3", theme)) >= 4.5, theme
+
+
+@pytest.mark.parametrize(
+    ("template", "selector"),
+    [("index.html", ".selection-actions .danger"), ("trash.html", ".danger")],
+)
+def test_danger_buttons_have_explicit_foreground_with_contrast(template, selector):
+    source = (ROOT / "templates" / template).read_text(encoding="utf-8")
+    assert re.search(r'<button[^>]*class="danger"', source), template
+    if template == "index.html":
+        host = '<div id="selectionActions" class="selection-actions"'
+        button = 'id="bulkDeleteBtn" class="danger"'
+        assert host in source and button in source, template
+        assert source.index(host) < source.index(button), template
+    match = re.search(rf"{re.escape(selector)}\s*\{{([^}}]*)\}}", source)
+    assert match, template
+    block = match.group(1)
+    color = re.search(r"(?:^|;)\s*color\s*:\s*(#[0-9a-fA-F]{3,6})\s*;", block)
+    assert color, template
+    background = re.search(r"(?:^|;)\s*background\s*:\s*(#[0-9a-fA-F]{3,6})\s*;", block)
+    assert background, template
+    assert _contrast(color.group(1), background.group(1)) >= 4.5, template
