@@ -97,29 +97,52 @@ Use it again for each later shared asset update.
 
 1. Pin the upstream version. Record the version and the source commit in the
    pull request. Do not track a moving branch.
-2. Download the asset to its final path in `assets/` or `templates/`.
-   Do not edit the file in place after the download.
-3. Record the SHA-256 hash of the file in the pull request and in the test
-   that guards the asset. If the hash differs, stop and report the mismatch.
-   Do not install the file.
-4. Update every place in the list above. A shared asset that only appears in
+2. Download the upstream release archive to a temporary directory. Do not
+   download the raw file, and do not extract into `assets/` or `templates/`
+   yet.
+3. Verify the archive before you extract it. Compare its SHA-256 digest with
+   the trusted expected digest for the pinned version. Take the expected
+   digest from a source independent of the download, such as the upstream
+   project's release signature or its published release metadata for the
+   pinned commit. A digest fetched from the same page as the archive proves
+   transit integrity only, not authenticity. If the digests differ, stop and
+   report the mismatch. Do not use the archive.
+4. Verify each extracted file against the upstream per-file manifest, such as
+   the checksums file that the upstream release ships. A file that is missing
+   from the manifest, or whose digest differs from the manifest entry, is not
+   trusted. Do not use it.
+5. Copy only the verified files to their final path in `assets/` or
+   `templates/`. Do not edit a file in place after the copy.
+6. Record the verified archive digest and each verified per-file digest in
+   the pull request and in the test that guards the asset.
+7. Update the version, the digests, and the assets in the same pull request.
+   A version bump without the matching digests and asset files is a missing
+   update.
+8. Update every place in the list above. A shared asset that only appears in
    one page is a missing update.
-5. Bump `CACHE_VERSION` and `STATIC_CACHE` in `templates/service-worker.js`.
+9. Bump `CACHE_VERSION` and `STATIC_CACHE` in `templates/service-worker.js`.
    Old caches do not expire by themselves on a version change alone.
-6. Run the tests in the next section. Do not merge on a hash match alone.
+10. Run the tests in the next section. Do not merge on a digest match alone.
 
 ## Separate test procedure
 
-Run these tests separately. A green result in one group does not prove the
-other groups. The service worker test proves file serving and asset lists.
-The page tests prove each page renders. The browser pass proves layout and
-interaction.
+Run each stage separately. A green result in one stage does not prove the
+others. Stages 1 and 2 run before merge. Stages 3 to 5 run after the release
+merges, and stages 4 and 5 also require a deployed instance. The automated tests prove file serving, asset
+lists, and that each page renders. The browser pass proves layout and
+interaction. The release, home-ops, and live stages prove the shipped and
+deployed environment.
+
+### Stage 1: automated tests
 
 1. Run the asset tests: `.venv/bin/pytest tests/test_service_worker.py tests/test_dockerfile_packaging.py tests/test_favicon.py -q`
 2. Run the page tests: `.venv/bin/pytest tests/test_recent_smoke.py tests/test_metadata.py tests/test_csp_nonce.py -q`
 3. Run the full suite: `mise run test`
 4. Run the lint and consistency checks: `mise run check`
-5. Open each page in a browser and run this list:
+
+### Stage 2: browser pass
+
+1. Open each page in a browser and run this list:
    - Gallery: open the drawer, upload an image, select two cards, and open the
      category filter.
    - Recent: open a video preview and a folder entry.
@@ -127,12 +150,62 @@ interaction.
    - Login: sign in with the password form and with the OIDC button.
    - Settings: run the thumbnail integrity check.
    - About: read the version, auth mode, and OIDC rows.
-6. Open the browser network log. Load `/service-worker.js` and each new
+2. Open the browser network log. Load `/service-worker.js` and each new
    asset. Confirm each response returns 200. A 404 in `CORE_ASSETS` stops the
    service worker install.
-7. If issue #801 lands, repeat the browser pass with light, dark, and system
-   theme selected. Until #801 lands, this step stays pending. Do not mark it
-   done from the current build.
+3. Repeat the page list at every cell of the matrix below:
+   - Pages: Gallery, Recent, Trash, Login, and Settings. About stays in the
+     single-page list above because it is read-only.
+   - Themes: light and dark. The system theme follows the OS setting once
+     issue #801 lands. Until #801 lands, run only the default theme and mark
+     the theme cells pending. Do not mark them done from the current build.
+   - Widths: 390, 768, 1440, 1920, 2560, 3440, and 5120 CSS pixels.
+
+   In every cell, check:
+   - Resizing: change the width without a reload. The layout reflows with no
+     horizontal scroll and no overlap.
+   - Keyboard focus: press Tab through every control. Focus stays visible and
+     reaches each interactive element.
+   - Active navigation: where a page has a navigation, the current page is
+     marked. Today only the Gallery drawer has one. The shared shell must
+     mark the current page on every page once issue #800 lands. Until then,
+     mark this check pending on the other pages.
+   - Long labels: long category names and file names wrap or truncate without
+     breaking the layout.
+   - Contrast: text and controls stay readable. Until issue #801 lands, check
+     contrast in the default theme only and mark the other theme pending.
+
+### Stage 3: release verification
+
+- Confirm the release-please pull request updated `CHANGELOG.md`,
+  `.release-please-manifest.json`, `pyproject.toml`, and the
+  `DEFAULT_APP_VERSION` block in `app.py` together. Do not cut a release by
+  hand.
+- After the release pull request merges, confirm the Release workflow
+  validated `APP_VERSION` against the tag and published the multi-arch image
+  to GHCR. See `docs/runbook.md` under "Publishing a New Release".
+
+### Stage 4: home-ops verification
+
+On the operator host:
+
+- `GET /health` returns 200 with `"status": "healthy"` and the expected
+  version.
+- `GET /health/storage` returns 200.
+- If `DATA_FOLDER` is on NFS, confirm the mount before you trust the health
+  result. See `docs/runbook.md` under "Health Checks" and "NFS Failure
+  Handling".
+
+### Stage 5: live verification
+
+Against the deployed environment, not a local build:
+
+- Pull the published image tag from GHCR and confirm it matches the release
+  tag.
+- `GET /health` on the live URL returns 200 and reports the release version.
+- Repeat the browser pass of stage 2 against the live instance.
+- Confirm `/service-worker.js` and each shared asset return 200 on the live
+  instance.
 
 ## Change checklist
 
@@ -145,7 +218,9 @@ Use this list for every UI pull request.
 - Keep the service worker lists in step with the files that exist. Do not list
   a file that does not exist.
 - Keep authenticated pages out of the service worker cache lists.
-- Run the separate tests above and state the result of each group in the pull
-  request.
+- Run the pre-merge stages (automated tests and browser pass) above and state
+  the result of each in the pull request. Mark the post-release stages
+  (release, home-ops, and live verification) and the browser matrix theme
+  cells pending until they can run.
 - Update this document in the same pull request when the current state, a page
   exception, or a shared place changes.
