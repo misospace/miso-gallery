@@ -83,7 +83,15 @@
     button.type = 'button';
     button.className = 'miso-theme-toggle';
     button.addEventListener('click', toggle);
-    document.body.insertBefore(button, document.body.firstChild);
+    var headerActions = document.querySelector('.header-actions');
+    var card = headerActions ? null : document.querySelector('.card');
+    if (headerActions) {
+      headerActions.appendChild(button);
+    } else if (card) {
+      card.insertBefore(button, card.firstChild);
+    } else {
+      document.body.insertBefore(button, document.body.firstChild);
+    }
     toggleButton = button;
     apply();
   }
