@@ -66,6 +66,43 @@ def test_core_assets_resolve_from_running_app(client, sw_source):
         assert resp.status_code == 200, f"CORE_ASSETS entry {url} returned {resp.status_code}"
 
 
+def test_core_assets_are_exactly_the_shared_static_set(sw_source):
+    core = re.search(r"const CORE_ASSETS = \[(.*?)\];", sw_source, re.DOTALL)
+    assert core, "CORE_ASSETS missing from service worker"
+    urls = re.findall(r'"([^"]+)"', core.group(1))
+    assert urls == [
+        "/manifest.webmanifest",
+        "/favicon.ico",
+        "/service-worker.js",
+        "/assets/theme.js",
+        "/assets/theme.css",
+        "/assets/image-metadata.js",
+    ]
+
+
+def test_cache_version_matches_static_cache(sw_source):
+    version = re.search(r'const CACHE_VERSION = "miso-gallery-(v\d+)";', sw_source)
+    static = re.search(r'const STATIC_CACHE = "miso-gallery-static-(v\d+)";', sw_source)
+    assert version, "CACHE_VERSION missing"
+    assert static, "STATIC_CACHE missing"
+    assert version.group(1) == static.group(1) == "v3"
+
+
+@pytest.mark.parametrize(
+    ("url", "prefix"),
+    [
+        ("/assets/theme.js", "text/javascript"),
+        ("/assets/theme.css", "text/css"),
+        ("/assets/image-metadata.js", "text/javascript"),
+    ],
+)
+def test_vendored_asset_content_types(client, url, prefix):
+    resp = client.get(url)
+    assert resp.status_code == 200, url
+    assert resp.content_type.startswith(prefix), url
+    assert resp.data, url
+
+
 def test_images_are_not_cached(sw_source):
     image_block = re.search(
         r'request\.destination === "image".*?return;', sw_source, re.DOTALL
