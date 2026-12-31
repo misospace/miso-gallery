@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="{{ theme_color }}">
+  <script src="/assets/theme.js"></script>
+  <link rel="stylesheet" href="/assets/theme.css">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,53 +15,53 @@
   <title>Recent - Miso Gallery</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background:#0d0d0d; color:#e0e0e0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; min-height:100vh; }
-    header { background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%); padding:20px 30px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #333; gap:12px; flex-wrap:wrap; }
-    h1 { font-size:1.5rem; background:linear-gradient(90deg,#f5a623,#f76c1c); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
-    .header-actions { display:flex; align-items:center; gap:10px; margin-left:auto; }
+    body { background:var(--bg); color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; min-height:100vh; }
+    header { background:var(--surface-2); padding:20px 30px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); gap:12px; flex-wrap:wrap; }
+    h1 { font-size:1.5rem; background:linear-gradient(90deg,var(--accent),var(--accent-strong)); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+    .header-actions { display:flex; align-items:center; gap:10px; margin-left:auto; flex-wrap:wrap; }
     .refresh-btn { background:linear-gradient(135deg,#2f2f4f 0%,#243357 100%); color:#f5a623; border:1px solid #4b4b75; border-radius:8px; padding:8px 12px; font-size:0.9rem; cursor:pointer; text-decoration:none; }
     .container { padding:20px; }
     .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:15px; }
-    .image-card { background:#1a1a1a; border-radius:10px; overflow:hidden; transition:transform .2s, box-shadow .2s; content-visibility:auto; contain-intrinsic-size:260px 320px; }
+    .image-card { background:var(--surface); border-radius:10px; overflow:hidden; transition:transform .2s, box-shadow .2s; content-visibility:auto; contain-intrinsic-size:260px 320px; }
     .image-card:hover { transform:translateY(-3px); box-shadow:0 8px 25px rgba(245,166,35,.15); }
     .image-card-link { display:block; }
     .image-card img { width:100%; height:180px; object-fit:cover; display:block; }
     .image-card video { width:100%; height:180px; object-fit:cover; display:block; background:#000; }
-    .image-info { padding:10px; font-size:.8rem; color:#888; }
-    .image-meta-row { display:flex; flex-wrap:wrap; gap:6px 10px; margin-top:6px; color:#777; font-size:.75rem; }
+    .image-info { padding:10px; font-size:.8rem; color:var(--muted); }
+    .image-meta-row { display:flex; flex-wrap:wrap; gap:6px 10px; margin-top:6px; color:var(--muted); font-size:.75rem; }
     .image-meta-pill { display:inline-flex; align-items:center; gap:4px; }
     .image-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .image-date { color:#666; font-size:.75rem; margin-top:4px; }
-    .image-details { margin:0 10px 10px; border:1px solid #323232; border-radius:8px; background:#151515; }
-    .image-details summary { cursor:pointer; list-style:none; padding:8px 10px; color:#d6d6d6; font-size:.78rem; font-weight:600; }
+    .image-date { color:var(--muted); font-size:.75rem; margin-top:4px; }
+    .image-details { margin:0 10px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2); }
+    .image-details summary { cursor:pointer; list-style:none; padding:8px 10px; color:var(--fg); font-size:.78rem; font-weight:600; }
     .image-details summary::-webkit-details-marker { display:none; }
-    .image-details summary::after { content:'▾'; float:right; color:#888; }
+    .image-details summary::after { content:'▾'; float:right; color:var(--muted); }
     .image-details[open] summary::after { content:'▴'; }
-    .image-details-body { padding:0 10px 10px; display:grid; gap:6px; font-size:.75rem; color:#a9a9a9; }
+    .image-details-body { padding:0 10px 10px; display:grid; gap:6px; font-size:.75rem; color:var(--text-secondary); }
     .image-details-row { display:flex; justify-content:space-between; gap:12px; }
-    .image-details-label { color:#7c7c7c; }
+    .image-details-label { color:var(--muted); }
     .image-details-value { text-align:right; word-break:break-word; }
     .image-metadata { display:grid; gap:6px; padding-top:6px; margin-top:2px; border-top:1px solid #262626; }
     .image-metadata[hidden] { display:none; }
     .image-metadata-rolls { display:grid; gap:4px; }
     .image-metadata-roll-list { display:grid; gap:2px; }
-    .image-metadata-roll { color:#a9a9a9; word-break:break-word; }
-    .image-metadata-prompt summary { cursor:pointer; list-style:none; padding:2px 0; color:#d6d6d6; font-size:.75rem; font-weight:600; }
+    .image-metadata-roll { color:var(--text-secondary); word-break:break-word; }
+    .image-metadata-prompt summary { cursor:pointer; list-style:none; padding:2px 0; color:var(--fg); font-size:.75rem; font-weight:600; }
     .image-metadata-prompt summary::-webkit-details-marker { display:none; }
-    .image-metadata-prompt summary::after { content:'▾'; float:right; color:#888; }
+    .image-metadata-prompt summary::after { content:'▾'; float:right; color:var(--muted); }
     .image-metadata-prompt[open] summary::after { content:'▴'; }
-    .image-metadata-prompt-body { white-space:pre-wrap; word-break:break-word; color:#a9a9a9; padding:4px 0 2px; }
+    .image-metadata-prompt-body { white-space:pre-wrap; word-break:break-word; color:var(--text-secondary); padding:4px 0 2px; }
     .image-metadata-recipe .image-details-value { display:flex; align-items:flex-start; gap:8px; justify-content:flex-end; }
     .image-metadata-recipe-text { white-space:pre-wrap; }
-    .image-metadata-copy { flex:0 0 auto; background:#2a2a2a; color:#d6d6d6; border:1px solid #444; border-radius:5px; padding:2px 8px; font-size:.7rem; cursor:pointer; }
-    .image-metadata-copy:hover { background:#333; }
-    .image-metadata-copy.is-copied { color:#7bd88f; border-color:#7bd88f; }
+    .image-metadata-copy { flex:0 0 auto; background:var(--surface-3); color:var(--fg); border:1px solid var(--border-strong); border-radius:5px; padding:2px 8px; font-size:.7rem; cursor:pointer; }
+    .image-metadata-copy:hover { background:var(--surface-2); }
+    .image-metadata-copy.is-copied { color:var(--success); border-color:var(--success); }
     .thumb-preview-btn { position:absolute; bottom:10px; right:10px; background:rgba(245,166,35,.95); color:#0d0d0d; border:none; padding:6px 10px; border-radius:5px; cursor:pointer; font-size:.75rem; font-weight:600; opacity:0; transition:opacity .2s; text-decoration:none; display:flex; align-items:center; gap:4px; z-index:3; }
     .thumb-preview-btn:hover { background:#f5a623; }
     .folder-nav-btn { position:absolute; bottom:10px; left:10px; background:rgba(59,130,246,.95); color:#0d0d0d; border:none; padding:6px 10px; border-radius:5px; cursor:pointer; font-size:.75rem; font-weight:600; opacity:0; transition:opacity .2s; text-decoration:none; display:flex; align-items:center; gap:4px; z-index:3; }
     .folder-nav-btn:hover { background:#3b82f6; }
     .image-card:hover .folder-nav-btn, .image-card:hover .thumb-preview-btn { opacity:1; }
-    .empty { text-align:center; padding:50px; color:#666; }
+    .empty { text-align:center; padding:50px; color:var(--muted); }
     .scan-limit-warning { background:#3d2e00; border:1px solid #f5a623; border-radius:8px; padding:12px 16px; margin-bottom:16px; color:#f5a623; font-size:.85rem; }
   </style>
 </head>
@@ -78,7 +80,7 @@
     ⚠️ Gallery scan limit reached: showing first {{ scan_limit }} items. Some recent media may not appear here.
   </div>
   {% endif %}
-  <h2 style="margin-bottom:20px;font-size:1.2rem;color:#888;">Recently Added ({{ items|length }})</h2>
+  <h2 style="margin-bottom:20px;font-size:1.2rem;color:var(--muted);">Recently Added ({{ items|length }})</h2>
   {% if items %}
     <div class="grid">
     {% for item in items %}
