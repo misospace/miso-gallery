@@ -10,6 +10,8 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from security import _env_int
+
 THUMBNAIL_MAX_SIZE = 400
 
 _TEMP_FILE_PREFIX = ".thumb-tmp."
@@ -62,7 +64,7 @@ def load_env_config() -> None:
     """
     global AUTO_FOLDER_COVERS_ENABLED, FOLDER_COVER_CACHE_TTL
     AUTO_FOLDER_COVERS_ENABLED = os.environ.get("GALLERY_AUTO_FOLDER_COVERS", "false").strip().lower() in {"1", "true", "yes", "on"}
-    FOLDER_COVER_CACHE_TTL = max(int(os.environ.get("GALLERY_COVER_CACHE_TTL", "3600") or 3600), 0)
+    FOLDER_COVER_CACHE_TTL = _env_int("GALLERY_COVER_CACHE_TTL", 3600, minimum=0)
 
 
 load_env_config()

@@ -38,6 +38,22 @@ def _to_positive_int(value: Any, fallback: int) -> int:
     return parsed if parsed > 0 else fallback
 
 
+def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
+    """Return an env var as an int, falling back to ``default`` with a warning on invalid input."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        parsed = int(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %d", name, raw, default)
+        return default
+    if parsed < minimum:
+        logger.warning("Invalid %s=%r (below minimum %d); using default %d", name, raw, minimum, default)
+        return default
+    return parsed
+
+
 def _load_route_overrides() -> dict[str, RateLimitConfig]:
     """Load endpoint-specific rate limit overrides from RATE_LIMIT_ROUTE_LIMITS.
 

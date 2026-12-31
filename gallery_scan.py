@@ -30,6 +30,7 @@ from pathlib import Path
 
 from flask import abort, url_for
 
+from security import _env_int
 from tag_store import TagStore
 
 
@@ -50,10 +51,10 @@ def _app():
 # Bounded pagination defaults for gallery endpoints
 GALLERY_PAGE_DEFAULT = 50
 GALLERY_PAGE_MAX = 500
-GALLERY_SCAN_LIMIT = int(os.environ.get("GALLERY_SCAN_LIMIT", "5000"))
+GALLERY_SCAN_LIMIT = _env_int("GALLERY_SCAN_LIMIT", 5000)
 
 # Shared filesystem scan cache (TTL-based) to avoid redundant scan passes
-GALLERY_SCAN_CACHE_TTL = max(int(os.environ.get("GALLERY_SCAN_CACHE_TTL", "10") or 10), 1)
+GALLERY_SCAN_CACHE_TTL = _env_int("GALLERY_SCAN_CACHE_TTL", 10)
 # LRU cap on distinct (kind, limit, root) keys so repeated scans of many
 # subfolders/limits cannot retain memory indefinitely (issue #420).
 GALLERY_SCAN_CACHE_MAX_ENTRIES = 256
