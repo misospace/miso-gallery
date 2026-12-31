@@ -54,7 +54,7 @@ GALLERY_PAGE_MAX = 500
 GALLERY_SCAN_LIMIT = _env_int("GALLERY_SCAN_LIMIT", 5000)
 
 # Shared filesystem scan cache (TTL-based) to avoid redundant scan passes
-GALLERY_SCAN_CACHE_TTL = _env_int("GALLERY_SCAN_CACHE_TTL", 10)
+GALLERY_SCAN_CACHE_TTL = max(_env_int("GALLERY_SCAN_CACHE_TTL", 10), 1)
 # LRU cap on distinct (kind, limit, root) keys so repeated scans of many
 # subfolders/limits cannot retain memory indefinitely (issue #420).
 GALLERY_SCAN_CACHE_MAX_ENTRIES = 256

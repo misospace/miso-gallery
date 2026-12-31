@@ -138,11 +138,11 @@ def test_thumbnails_load_env_config_zero_is_valid(monkeypatch):
         _restore_thumbnails_env(monkeypatch)
 
 
-def test_thumbnails_load_env_config_negative_is_valid(monkeypatch):
+def test_thumbnails_load_env_config_negative_clamped_to_zero(monkeypatch):
     monkeypatch.setenv("GALLERY_COVER_CACHE_TTL", "-1")
     try:
         thumbnails.load_env_config()
-        assert thumbnails.FOLDER_COVER_CACHE_TTL == -1
+        assert thumbnails.FOLDER_COVER_CACHE_TTL == 0
     finally:
         _restore_thumbnails_env(monkeypatch)
 
@@ -227,7 +227,7 @@ def test_gallery_scan_negative_env_is_valid():
         "import gallery_scan\nprint(gallery_scan.GALLERY_SCAN_LIMIT)\nprint(gallery_scan.GALLERY_SCAN_CACHE_TTL)\n",
         {"GALLERY_SCAN_LIMIT": "-1", "GALLERY_SCAN_CACHE_TTL": "-2"},
     )
-    assert result.stdout.splitlines() == ["-1", "-2"]
+    assert result.stdout.splitlines() == ["-1", "1"]
     assert "Invalid" not in result.stderr
 
 
@@ -295,7 +295,7 @@ def test_gallery_scan_zero_env_is_valid():
         "import gallery_scan\nprint(gallery_scan.GALLERY_SCAN_LIMIT)\nprint(gallery_scan.GALLERY_SCAN_CACHE_TTL)\n",
         {"GALLERY_SCAN_LIMIT": "0", "GALLERY_SCAN_CACHE_TTL": "0"},
     )
-    assert result.stdout.splitlines() == ["0", "0"]
+    assert result.stdout.splitlines() == ["0", "1"]
     assert "Invalid" not in result.stderr
 
 
