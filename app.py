@@ -78,6 +78,7 @@ from metadata import read_image_metadata
 from oidc import register_oidc_routes
 from security import (
     _client_ip,
+    _env_int,
     add_security_headers,
     csrf_token,
     is_safe_redirect_url,
@@ -231,10 +232,10 @@ app.secret_key = resolve_secret_key()
 # SESSION_COOKIE_SECURE: Only send over HTTPS (set via env for flexibility)
 # SESSION_COOKIE_SAMESITE: Lax to allow cross-site navigation while maintaining security
 # SESSION_COOKIE_HTTPONLY: Prevent JavaScript access to session cookie
-app.config["PERMANENT_SESSION_LIFETIME"] = int(os.environ.get("SESSION_LIFETIME_DAYS", 30)) * 24 * 60 * 60
+app.config["PERMANENT_SESSION_LIFETIME"] = _env_int("SESSION_LIFETIME_DAYS", 30) * 24 * 60 * 60
 # Cap browser uploads (issue #485); 2 GiB default keeps shared media files
 # within the "ad-hoc images" use case.
-app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_UPLOAD_BYTES", str(2 * 1024 * 1024 * 1024)))
+app.config["MAX_CONTENT_LENGTH"] = _env_int("MAX_UPLOAD_BYTES", 2 * 1024**3)
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("SESSION_COOKIE_SECURE", "true").strip().lower() == "true"
 app.config["SESSION_COOKIE_SAMESITE"] = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
 app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -351,9 +352,9 @@ DEFAULT_APP_VERSION = "0.4.0"
 APP_VERSION = (os.environ.get("APP_VERSION") or DEFAULT_APP_VERSION).strip() or DEFAULT_APP_VERSION
 
 # Destructive-operation guardrails (issue #199)
-BULK_DELETE_MAX_ITEMS = int(os.environ.get("BULK_DELETE_MAX_ITEMS", "200"))
-BULK_DELETE_MAX_FOLDERS = int(os.environ.get("BULK_DELETE_MAX_FOLDERS", "50"))
-BULK_DELETE_FOLDER_SIZE_CAP = int(os.environ.get("BULK_DELETE_FOLDER_SIZE_CAP", str(10 * 1024 * 1024 * 1024)))  # 10 GB default
+BULK_DELETE_MAX_ITEMS = _env_int("BULK_DELETE_MAX_ITEMS", 200)
+BULK_DELETE_MAX_FOLDERS = _env_int("BULK_DELETE_MAX_FOLDERS", 50)
+BULK_DELETE_FOLDER_SIZE_CAP = _env_int("BULK_DELETE_FOLDER_SIZE_CAP", 10 * 1024**3)  # 10 GB default
 
 
 @app.before_request

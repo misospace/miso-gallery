@@ -11,13 +11,13 @@ and importing ``app`` here never becomes circular.
 
 from __future__ import annotations
 
-import os
+import os  # noqa: F401 - tests patch llm_api.os.walk
 from pathlib import Path
 
 from flask import request
 
 from auth import require_api_key_with_scope
-from security import rate_limit, sanitize_path
+from security import _env_int, rate_limit, sanitize_path
 from tag_store import MAX_TAG_CHARS, MAX_TAGS_PER_REQUEST, normalize_tags
 from thumbnails import batch_remove_thumbnails, remove_thumbnail_cache_for
 from trash import move_to_trash
@@ -41,8 +41,8 @@ def load_env_config() -> None:
     constants did.
     """
     global LLM_BULK_DELETE_MAX_ITEMS, LLM_DEDUP_MAX_REMOVALS
-    LLM_BULK_DELETE_MAX_ITEMS = int(os.environ.get("LLM_BULK_DELETE_MAX_ITEMS", "500"))
-    LLM_DEDUP_MAX_REMOVALS = int(os.environ.get("LLM_DEDUP_MAX_REMOVALS", "200"))
+    LLM_BULK_DELETE_MAX_ITEMS = _env_int("LLM_BULK_DELETE_MAX_ITEMS", 500)
+    LLM_DEDUP_MAX_REMOVALS = _env_int("LLM_DEDUP_MAX_REMOVALS", 200)
 
 
 load_env_config()

@@ -38,6 +38,22 @@ def _to_positive_int(value: Any, fallback: int) -> int:
     return parsed if parsed > 0 else fallback
 
 
+def _env_int(name: str, default: int) -> int:
+    """Return an env var as an int, falling back to ``default`` with a warning on non-numeric input.
+
+    Any value ``int()`` accepts is returned as-is, including zero and negatives:
+    callers' guards (e.g. ``>`` cap checks) already treat those as stricter limits.
+    """
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        logger.warning("Invalid %s=%r; using default %d", name, raw, default)
+        return default
+
+
 def _load_route_overrides() -> dict[str, RateLimitConfig]:
     """Load endpoint-specific rate limit overrides from RATE_LIMIT_ROUTE_LIMITS.
 
