@@ -1,18 +1,7 @@
-<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="{{ theme_color }}"><script src="/assets/theme.js"></script><link rel="stylesheet" href="/assets/theme.css"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/assets/icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Miso Gallery"><meta name="mobile-web-app-capable" content="yes"><title>Trash - Miso Gallery</title>
-<style>
- body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0}
- .wrap{max-width:1000px;margin:0 auto;padding:24px}
- a{color:var(--accent);text-decoration:none}
- table{width:100%;border-collapse:collapse;margin-top:16px}
- th,td{padding:10px;border-bottom:1px solid var(--border);text-align:left}
- button{padding:8px 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface-3);color:var(--fg);cursor:pointer}
- .danger{background:#8b1e2b;color:#ffffff;border-color:#b91c1c}
- input[type="number"]{padding:6px 8px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface-3);color:var(--fg);width:80px}
- .alert{padding:10px 14px;margin-bottom:16px;border-radius:6px}
- .alert-warning{background:#5c3d0e;border:1px solid #f59e0b;color:#fef3c7}
-</style></head>
-<body><div class="wrap">
+{% extends "base.html" %}
+{% block title %}Trash - Miso Gallery{% endblock %}
+{% block content %}
+<div class="wrap">
   {% with messages = get_flashed_messages(with_categories=true) %}
     {% if messages %}
         {% for category, message in messages %}
@@ -33,6 +22,7 @@
     <span>days</span>
     <button class="danger" type="submit">Purge Old Trash</button>
   </form>
+  <div class="table-scroll" tabindex="0">
   <table>
     <thead><tr><th>File</th><th>Original Path</th><th>Deleted At</th><th>Size</th><th>Action</th></tr></thead>
     <tbody>
@@ -52,7 +42,10 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
 </div>
+{% endblock %}
+{% block scripts %}
 <script nonce="{{ csp_nonce }}">
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -81,4 +74,4 @@
     if (!confirm(`Permanently delete all trashed items older than ${days} days?`)) event.preventDefault();
   });
 </script>
-</body></html>
+{% endblock %}
