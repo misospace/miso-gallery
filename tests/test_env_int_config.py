@@ -32,7 +32,7 @@ def _run_import(code: str, extra_env: dict[str, str]) -> subprocess.CompletedPro
     return result
 
 
-@pytest.mark.parametrize("raw,expected", [("42", 42), (" 42 ", 42), ("1", 1)])
+@pytest.mark.parametrize("raw,expected", [("42", 42), (" 42 ", 42), ("1", 1), ("0", 0)])
 def test_env_int_valid(monkeypatch, raw, expected):
     monkeypatch.setenv("TEST_ENV_INT", raw)
     assert _env_int("TEST_ENV_INT", 99) == expected
@@ -55,7 +55,7 @@ def test_env_int_malformed_returns_default_and_warns(monkeypatch, caplog, raw):
     ), caplog.text
 
 
-@pytest.mark.parametrize("raw", ["0", "-1"])
+@pytest.mark.parametrize("raw", ["-1"])
 def test_env_int_below_default_minimum(monkeypatch, caplog, raw):
     monkeypatch.setenv("TEST_ENV_INT", raw)
     with caplog.at_level(logging.WARNING, logger="security"):
@@ -88,11 +88,22 @@ def _restore_llm_env(monkeypatch):
 
 def test_llm_api_load_env_config_malformed(monkeypatch):
     monkeypatch.setenv("LLM_BULK_DELETE_MAX_ITEMS", "abc")
-    monkeypatch.setenv("LLM_DEDUP_MAX_REMOVALS", "0")
+    monkeypatch.setenv("LLM_DEDUP_MAX_REMOVALS", "-1")
     try:
         llm_api.load_env_config()
         assert llm_api.LLM_BULK_DELETE_MAX_ITEMS == 500
         assert llm_api.LLM_DEDUP_MAX_REMOVALS == 200
+    finally:
+        _restore_llm_env(monkeypatch)
+
+
+def test_llm_api_load_env_config_zero_is_valid(monkeypatch):
+    monkeypatch.setenv("LLM_BULK_DELETE_MAX_ITEMS", "0")
+    monkeypatch.setenv("LLM_DEDUP_MAX_REMOVALS", "0")
+    try:
+        llm_api.load_env_config()
+        assert llm_api.LLM_BULK_DELETE_MAX_ITEMS == 0
+        assert llm_api.LLM_DEDUP_MAX_REMOVALS == 0
     finally:
         _restore_llm_env(monkeypatch)
 
@@ -175,11 +186,12 @@ def test_app_malformed_env_falls_back(tmp_path):
     assert result.stdout.splitlines() == [
         str(30 * 86400),
         str(2 * 1024**3),
-        "200",
+        "0",
         "50",
         str(10 * 1024**3),
     ]
     assert "Invalid SESSION_LIFETIME_DAYS='abc'" in result.stderr
+    assert "BULK_DELETE_MAX_ITEMS" not in result.stderr
 
 
 def test_app_valid_env(tmp_path):
@@ -208,10 +220,58 @@ def test_app_valid_env(tmp_path):
 def test_gallery_scan_malformed_env_falls_back():
     result = _run_import(
         "import gallery_scan\nprint(gallery_scan.GALLERY_SCAN_LIMIT)\nprint(gallery_scan.GALLERY_SCAN_CACHE_TTL)\n",
-        {"GALLERY_SCAN_LIMIT": "abc", "GALLERY_SCAN_CACHE_TTL": "0"},
+        {"GALLERY_SCAN_LIMIT": "abc", "GALLERY_SCAN_CACHE_TTL": "-1"},
     )
     assert result.stdout.splitlines() == ["5000", "10"]
     assert "Invalid GALLERY_SCAN_LIMIT='abc'" in result.stderr
+
+
+def test_app_bulk_delete_zero_env_is_valid(tmp_path):
+    result = _run_import(
+        (
+            "import app\n"
+            "print(app.BULK_DELETE_MAX_ITEMS)\n"
+            "print(app.BULK_DELETE_MAX_FOLDERS)\n"
+            "print(app.BULK_DELETE_FOLDER_SIZE_CAP)\n"
+        ),
+        {
+            "SECRET_KEY": "test-secret",
+            "DATA_FOLDER": str(tmp_path),
+            "BULK_DELETE_MAX_ITEMS": "0",
+            "BULK_DELETE_MAX_FOLDERS": "0",
+            "BULK_DELETE_FOLDER_SIZE_CAP": "0",
+        },
+    )
+    assert result.stdout.splitlines() == ["0", "0", "0"]
+    assert "Invalid BULK_DELETE" not in result.stderr
+
+
+def test_app_session_and_upload_zero_env_is_valid(tmp_path):
+    result = _run_import(
+        (
+            "import app\n"
+            "print(app.app.config['PERMANENT_SESSION_LIFETIME'])\n"
+            "print(app.app.config['MAX_CONTENT_LENGTH'])\n"
+        ),
+        {
+            "SECRET_KEY": "test-secret",
+            "DATA_FOLDER": str(tmp_path),
+            "SESSION_LIFETIME_DAYS": "0",
+            "MAX_UPLOAD_BYTES": "0",
+        },
+    )
+    assert result.stdout.splitlines() == ["0", "0"]
+    assert "Invalid SESSION_LIFETIME_DAYS" not in result.stderr
+    assert "Invalid MAX_UPLOAD_BYTES" not in result.stderr
+
+
+def test_gallery_scan_zero_env_is_valid():
+    result = _run_import(
+        "import gallery_scan\nprint(gallery_scan.GALLERY_SCAN_LIMIT)\nprint(gallery_scan.GALLERY_SCAN_CACHE_TTL)\n",
+        {"GALLERY_SCAN_LIMIT": "0", "GALLERY_SCAN_CACHE_TTL": "0"},
+    )
+    assert result.stdout.splitlines() == ["0", "0"]
+    assert "Invalid" not in result.stderr
 
 
 def test_gallery_scan_valid_env():

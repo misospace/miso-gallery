@@ -38,7 +38,7 @@ def _to_positive_int(value: Any, fallback: int) -> int:
     return parsed if parsed > 0 else fallback
 
 
-def _env_int(name: str, default: int, *, minimum: int = 1) -> int:
+def _env_int(name: str, default: int, *, minimum: int = 0) -> int:
     """Return an env var as an int, falling back to ``default`` with a warning on invalid input."""
     raw = os.environ.get(name)
     if raw is None:
