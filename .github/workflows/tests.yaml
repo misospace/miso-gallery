@@ -134,6 +134,27 @@ jobs:
             echo "OK: ${path} -> ${status}, ${content_type}, ${body_size} bytes"
             rm -f "$response_file"
           done
+          # Vendored shared assets (issue #802): 200, non-empty, correct text type.
+          for spec in "/assets/theme.js:text/javascript" "/assets/theme.css:text/css" "/assets/image-metadata.js:text/javascript"; do
+            path=${spec%%:*}
+            expected=${spec##*:}
+            response_file=$(mktemp)
+            if ! status_and_type=$(curl -sS -o "$response_file" -w '%{http_code} %{content_type}' "http://localhost:5000${path}"); then
+              echo "::error::Asset endpoint ${path} request failed"
+              docker logs gallery || true
+              exit 1
+            fi
+            status=${status_and_type%% *}
+            content_type=${status_and_type#* }
+            body_size=$(wc -c < "$response_file")
+            if [ "$status" != "200" ] || [ "$body_size" -le 0 ] || [[ "$content_type" != "$expected"* ]]; then
+              echo "::error::Asset endpoint ${path} returned ${status}, ${content_type}, ${body_size} bytes (expected 200, ${expected}*, non-empty)"
+              docker logs gallery || true
+              exit 1
+            fi
+            echo "OK: ${path} -> ${status}, ${content_type}, ${body_size} bytes"
+            rm -f "$response_file"
+          done
 
       - name: Cleanup
         if: always()

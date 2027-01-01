@@ -1,5 +1,5 @@
-const CACHE_VERSION = "miso-gallery-v2";
-const STATIC_CACHE = "miso-gallery-static-v2";
+const CACHE_VERSION = "miso-gallery-v3";
+const STATIC_CACHE = "miso-gallery-static-v3";
 
 // Only unauthenticated static assets are pre-cached. Authenticated
 // navigation responses (/, /recent, /trash, /settings, /about) are
@@ -11,6 +11,9 @@ const CORE_ASSETS = [
   "/manifest.webmanifest",
   "/favicon.ico",
   "/service-worker.js",
+  "/assets/theme.js",
+  "/assets/theme.css",
+  "/assets/image-metadata.js",
 ];
 
 const STATIC_URL_PATTERNS = [
