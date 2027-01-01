@@ -1,23 +1,29 @@
-<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="{{ theme_color }}"><script src="/assets/theme.js"></script><link rel="stylesheet" href="/assets/theme.css"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/assets/icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Miso Gallery"><meta name="mobile-web-app-capable" content="yes"><title>Login - Miso Gallery</title>
+{% extends "base.html" %}
+{% block title %}Login - Miso Gallery{% endblock %}
+{% block body_class %}login-body{% endblock %}
+{% block extra_styles %}
 <style>
- body{background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;margin:0}
- .card{background:var(--surface);padding:32px;border-radius:10px;min-width:320px;max-width:420px;border:1px solid var(--border)}
- input,button{width:100%;padding:10px;margin-top:10px;border-radius:6px;border:1px solid var(--border-strong);background:var(--input-bg);color:var(--input-fg)}
- button{cursor:pointer;background:linear-gradient(135deg,#f5a623,#f76c1c);border:none;color:#1a1a1a}
- button.oidc-btn{background:linear-gradient(135deg,#2f2f4f 0%,#243357 100%);border:1px solid #4b4b75;color:#f5a623}
- button.oidc-btn:hover{background:linear-gradient(135deg,#3f3f5f 0%,#344367 100%)}
- .muted{color:var(--muted);font-size:.9rem;margin-top:8px;text-align:center}
- .divider{display:flex;align-items:center;text-align:center;color:var(--muted);margin:20px 0}
- .divider::before,.divider::after{content:'';flex:1;border-bottom:1px solid var(--border-strong)}
- .divider::before{margin-right:10px}
- .divider::after{margin-left:10px}
- h2{margin-bottom:4px;text-align:center}
- .subtitle{color:var(--muted);font-size:.92rem;text-align:center;margin-bottom:8px}
- .alert{margin-top:10px;padding:10px;border-radius:6px;font-size:.9rem;border:1px solid #4a2a2a;background:#2a1515;color:#ffb4b4}
- .note{margin-top:10px;color:var(--muted);font-size:.82rem;text-align:center}
-</style></head>
-<body><div class="card">
+    body.login-body { background:var(--bg); color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; display:flex; justify-content:center; align-items:center; height:100vh; margin:0; }
+    .card { background:var(--surface); padding:32px; border-radius:10px; min-width:320px; max-width:420px; border:1px solid var(--border); margin-top:0; }
+    input,button { width:100%; padding:10px; margin-top:10px; border-radius:6px; border:1px solid var(--border-strong); background:var(--input-bg); color:var(--input-fg); }
+    button { cursor:pointer; background:linear-gradient(135deg,var(--accent),var(--accent-2)); border:none; color:#1a1a1a; }
+    button.oidc-btn { background:linear-gradient(135deg,var(--btn-start) 0%,var(--btn-end) 100%); border:1px solid #4b4b75; color:var(--accent); }
+    button.oidc-btn:hover { background:linear-gradient(135deg,#3f3f5f 0%,#344367 100%); }
+    .muted { color:var(--muted); font-size:.9rem; margin-top:8px; text-align:center; }
+    .divider { display:flex; align-items:center; text-align:center; color:var(--muted); margin:20px 0; }
+    .divider::before,.divider::after { content:''; flex:1; border-bottom:1px solid var(--border-strong); }
+    .divider::before { margin-right:10px; }
+    .divider::after { margin-left:10px; }
+    h2 { margin-bottom:4px; text-align:center; }
+    .subtitle { color:var(--muted); font-size:.92rem; text-align:center; margin-bottom:8px; }
+    .alert { margin-top:10px; padding:10px; border-radius:6px; font-size:.9rem; border:1px solid #4a2a2a; background:#2a1515; color:#ffb4b4; }
+    .note { margin-top:10px; color:var(--muted); font-size:.82rem; text-align:center; }
+  </style>
+{% endblock %}
+{% block header %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div class="card">
   <h2>🍲 Miso Gallery</h2>
   <p class="subtitle">Sign in to view and manage your gallery.</p>
 
@@ -48,6 +54,8 @@
 
   <p class="note">Need access? Ask your administrator.</p>
 </div>
+{% endblock %}
+{% block scripts %}
 <script nonce="{{ csp_nonce }}">
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -64,4 +72,4 @@
     });
   }
 </script>
-</body></html>
+{% endblock %}
